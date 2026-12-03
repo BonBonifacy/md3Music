@@ -17,6 +17,8 @@ import '../../services/kugou_api/comment_sort.dart';
 import '../../widgets/comment_composer.dart';
 import '../../widgets/comment_image_grid.dart';
 import '../../widgets/comment_image_viewer.dart';
+import '../../widgets/glass/glass_dialog.dart';
+import '../../widgets/glass/glass_sheet.dart';
 import '../../widgets/keyboard_expand_sheet.dart';
 import '../../widgets/md3_pull_to_refresh.dart';
 import '../login/login_page.dart';
@@ -34,7 +36,7 @@ import 'comment_sort_filter_bar.dart';
 /// 使用 [DraggableScrollableSheet] 可拖拽调整高度，顶部为标题栏（歌名 + 关闭按钮），
 /// 内容区为 [CommentsView]。
 void showSongCommentsSheet(BuildContext context, Song song) {
-  showModalBottomSheet(
+  showGlassModalSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
@@ -49,15 +51,8 @@ void showSongCommentsSheet(BuildContext context, Song song) {
       maxChildSize: 1.0,
       builder: (innerCtx, scrollController) => Column(
         children: [
-          Container(
-            width: 32,
-            height: 4,
-            margin: const EdgeInsets.only(top: 12, bottom: 8),
-            decoration: BoxDecoration(
-              color: Theme.of(innerCtx).colorScheme.outline,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
+          // 把手由玻璃 pane 提供（showGlassModalSheet 顶部），这里不再自绘，
+          // 否则出现两个把手。标题行直接顶上（给 pane 把手留出视觉间距）。
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Row(
@@ -77,7 +72,6 @@ void showSongCommentsSheet(BuildContext context, Song song) {
               ],
             ),
           ),
-          const Divider(height: 1),
           Expanded(
             child: CommentsView(
               songHash: song.id,
@@ -646,16 +640,12 @@ class _CommentsViewState extends State<CommentsView> {
 
   /// 未登录时引导登录（与 channel_page 的既有交互保持一致）。
   Future<void> _promptLogin() async {
-    final go = await showDialog<bool>(
+    final go = await showGlassConfirmDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('请先登录'),
-        content: const Text('发表评论需要登录账号，是否前往登录？'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('去登录')),
-        ],
-      ),
+      title: '请先登录',
+      content: '发表评论需要登录账号，是否前往登录？',
+      confirmText: '去登录',
+      filled: false,
     );
     if (go != true || !mounted) return;
     await Navigator.of(context,
@@ -686,24 +676,13 @@ class _CommentsViewState extends State<CommentsView> {
     );
     if (args == null) return;
 
-    final errorColor = Theme.of(context).colorScheme.error;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showGlassConfirmDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除评论'),
-        content: const Text('删除后无法恢复，确定要删除这条评论吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: errorColor),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+      title: '删除评论',
+      content: '删除后无法恢复，确定要删除这条评论吗？',
+      confirmText: '删除',
+      destructive: true,
+      filled: false,
     );
     if (confirmed != true || !mounted) return;
 

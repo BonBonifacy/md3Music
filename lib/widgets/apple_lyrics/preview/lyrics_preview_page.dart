@@ -8,7 +8,6 @@
 /// - 顶部 PopupMenuButton 提供示例数据一键加载
 library;
 
-import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:md3music/core/build_flags.dart';
 import 'package:md3music/core/remote/remote_slider.dart';
@@ -19,6 +18,8 @@ import 'package:md3music/widgets/apple_lyrics/models/lyric_line.dart';
 import 'package:md3music/widgets/apple_lyrics/parsers/lyric_parser_chain.dart';
 import 'package:md3music/widgets/apple_lyrics/layout/lyric_preferences.dart';
 import 'package:md3music/widgets/apple_lyrics/utils/lyric_credit_filter.dart';
+import 'package:md3music/widgets/glass/glass_controls.dart';
+import 'package:md3music/widgets/glass/glass_sheet.dart';
 
 class LyricsPreviewPage extends StatefulWidget {
   const LyricsPreviewPage({super.key});
@@ -119,11 +120,11 @@ class _LyricsPreviewPageState extends State<LyricsPreviewPage>
         title: const Text('歌词预览'),
         actions: [
           // 歌词显示设置（字号/行间距）
-          IconButton(
+          AppIconButton(
             icon: const Icon(Icons.lyrics),
             tooltip: '歌词显示设置',
             onPressed: () {
-              showM3EModalBottomSheet(
+              showGlassM3EModalSheet(
                 context: context,
                 isScrollControlled: true,
                 builder: (context) => SafeArea(

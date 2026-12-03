@@ -43,6 +43,9 @@ import '../../core/utils/app_haptics.dart';
 import '../../main.dart';
 import '../../core/utils/app_toast.dart';
 import '../../widgets/add_to_playlist_dialog.dart';
+import '../../widgets/glass/glass_controls.dart';
+import '../../widgets/glass/glass_sheet.dart';
+import '../../widgets/scroll_aware_app_bar.dart';
 import '../../widgets/player_top_bar_actions.dart';
 import '../../widgets/player_top_bar_tab_dots.dart';
 import '../../widgets/depth_cover_host.dart';
@@ -2496,7 +2499,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
     Song song,
     List<String> artists,
   ) {
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: context,
       // 播放页所有弹层统一用实色背景（全局 M3E 主题默认 0.97 alpha 让背景图透出，
       // 压在封面/壁纸上时内容会透底难辨），逐个调用点显式覆盖。
@@ -2693,7 +2696,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
         if (currentSong == null) {
           return Scaffold(
             backgroundColor: colorScheme.surface,
-            appBar: AppBar(leading: const BackButton()),
+            appBar: AppBar(leading: glassBackLeading(context)),
             body: const Center(child: Text('暂无播放')),
           );
         }
@@ -5581,7 +5584,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
     if (song == null) return;
 
     // 动态标题原为 ListTile 文案（专辑名/歌手名截断），改宫格后不再需要。
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: rootContext,
       isScrollControlled: true,
       sheetAnimationStyle: isWindowsDesktop
@@ -5873,7 +5876,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
 
   /// 界面设置：二级菜单弹层（歌词类型 / 歌词显示设置 / 评论设置 / 音乐频谱）。
   void _showMoreSettingsSheet(BuildContext rootContext) {
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: rootContext,
       isScrollControlled: true,
       sheetAnimationStyle: isWindowsDesktop
@@ -5904,16 +5907,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // MD3E 拖拽把手
-                  Container(
-                    width: 32,
-                    height: 4,
-                    margin: const EdgeInsets.only(top: 12, bottom: 4),
-                    decoration: BoxDecoration(
-                      color: colorScheme.outline.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
+                  // 把手由玻璃 pane 提供，这里不再自绘。
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
                     child: Align(
@@ -5964,7 +5958,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                   ),
                   // 与设置页共享状态，开关即时更新写真封面和背景。
                   Consumer<ThemeProvider>(
-                    builder: (context, theme, _) => SwitchListTile(
+                    builder: (context, theme, _) => AppSwitchTile(
                       title: const Text('歌手写真背景'),
                       value: theme.useArtistPhotoBackground,
                       onChanged: theme.setUseArtistPhotoBackground,
@@ -5977,7 +5971,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                   if (!kTvBuild)
                     ValueListenableBuilder<bool>(
                       valueListenable: SettingsRepository.songDanmakuEnabled,
-                      builder: (context, enabled, _) => SwitchListTile(
+                      builder: (context, enabled, _) => AppSwitchTile(
                         title: const Text('歌曲弹幕'),
                         subtitle: Text(
                           enabled
@@ -5994,7 +5988,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                     ),
                   // 音乐频谱环绕：Android / Windows 都支持（同一套通道协议）
                   if (supportsMusicSpectrum)
-                    SwitchListTile(
+                    AppSwitchTile(
                       title: const Text('音乐频谱环绕'),
                       subtitle: Text(
                         _spectrumEnabled
@@ -6018,7 +6012,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                     builder: (context, status, _) => Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        SwitchListTile(
+                        AppSwitchTile(
                           title: const Text('专辑动态封面'),
                           subtitle: const Text('封面播放专辑动态封面短视频'),
                           value: _dynamicCoverEnabled,
@@ -6047,7 +6041,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                     StatefulBuilder(
                       builder: (context, setSheetState) => FutureBuilder<bool>(
                         future: SettingsRepository().getDepthCoverEnabled(),
-                        builder: (context, snap) => SwitchListTile(
+                        builder: (context, snap) => AppSwitchTile(
                           title: const Text('3D 封面'),
                           value: snap.data ?? false,
                           onChanged: (v) {
@@ -6073,7 +6067,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
   /// 与 MD 风格面板保持一致：全部使用主题标准色（onSurface / onSurfaceVariant /
   /// primary），由主题自动适配深色/浅色模式，不再硬编码白色文字。
   void _showCommentDisplaySheet(BuildContext rootContext) {
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: rootContext,
       isScrollControlled: true,
       backgroundColor: Theme.of(rootContext).colorScheme.surfaceContainerLow,
@@ -6088,17 +6082,6 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Center(
-                      child: Container(
-                        width: 32,
-                        height: 4,
-                        margin: const EdgeInsets.only(bottom: 12),
-                        decoration: BoxDecoration(
-                          color: colorScheme.outline.withValues(alpha: 0.4),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
                     Text(
                       '评论显示设置',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -6297,7 +6280,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
 
   /// 弹出 DLNA 投屏二级菜单（设备选择 + 传输控制）。
   void _showDlnaCastSheet(BuildContext context) {
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
@@ -6307,7 +6290,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
 
   /// 弹出歌词字号/行间距调节面板（从播放页右上角菜单进入）。
   void _showLyricPreferencesSheet(BuildContext context) {
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,

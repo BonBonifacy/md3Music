@@ -372,5 +372,45 @@
     "date": "2026-11-23",
     "stars": 1531,
     "daily_growth": 10
+  },
+  {
+    "date": "2026-11-24",
+    "stars": 1551,
+    "daily_growth": 20
+  },
+  {
+    "date": "2026-11-25",
+    "stars": 1561,
+    "daily_growth": 10
+  },
+  {
+    "date": "2026-11-26",
+    "stars": 1570,
+    "daily_growth": 9
+  },
+  {
+    "date": "2026-11-27",
+    "stars": 1579,
+    "daily_growth": 9
+  },
+  {
+    "date": "2026-11-28",
+    "stars": 1591,
+    "daily_growth": 12
+  },
+  {
+    "date": "2026-11-29",
+    "stars": 1601,
+    "daily_growth": 10
+  },
+  {
+    "date": "2026-11-30",
+    "stars": 1611,
+    "daily_growth": 10
+  },
+  {
+    "date": "2026-12-03",
+    "stars": 1635,
+    "daily_growth": 24
   }
 ]

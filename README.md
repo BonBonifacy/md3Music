@@ -9,7 +9,7 @@
 [![Flutter](https://img.shields.io/badge/Flutter-3.47.0+-02569B?logo=flutter)](https://flutter.dev) [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Windows%20%7C%20TV-green)](https://github.com/zzyoxml/md3Music/releases) [![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](LICENSE)
 
 <p>
-  <a href="https://musicplayer.ccwu.cc/">官网</a> ·
+  <a href="https://md3music.ccwu.cc">官网</a> ·
   <a href="https://github.com/zzyoxml/md3Music/releases">下载最新版</a> ·
   <a href="#-功能特性">功能特性</a> ·
   <a href="#-快速开始">构建指南</a> ·
@@ -391,9 +391,13 @@ cargo test          # 本地测试
 
 A: 有。可以直接从 [GitHub Releases](https://github.com/zzyoxml/md3Music/releases/latest) 下载 Windows 便携版 ZIP；也可以从公开源码自行构建。前置要求：
 
-- Windows 10/11 x64 + Flutter（stable）+ Rust（stable，cargo ≥ 1.85）
+- **运行：Windows 10 1703（build 15063）或更高版本，x64**。更老的系统（如 Win10 1607 / LTSB 2016）缺少应用依赖的系统 API（`api-ms-win-core-console-l1-2-0.dll` 等），会提示「无法启动此程序，因为计算机中丢失 …」；便携版根目录启动器会提前拦截并给出明确提示。
+- 构建：Windows 10/11 x64 + Flutter（stable）+ Rust（stable，cargo ≥ 1.85）
 - Visual Studio Build Tools 2022：勾选「使用 C++ 的桌面开发」工作负载，并额外勾选 C++ ATL 组件（`flutter_secure_storage_windows` 需要 `atlstr.h`）
 - 构建期间可访问 NuGet（`permission_handler_windows` 需要下载相关构建依赖）
+
+> 便携版启动器会自动为 `App\md3Music.exe` 开启崩溃转储（WER LocalDumps，当前用户级，无需管理员权限），
+> 转储落在 `%LOCALAPPDATA%\MD3Music\crash-dumps`。若程序崩溃，请把该目录下的 `.dmp` 附到 issue 里。
 
 公开仓库不含 `scripts/md3.ps1`，请从仓库根目录直接运行独立脚本：
 
@@ -439,6 +443,8 @@ A: 该开关仅在魅族 Flyme 机型上出现（由设备能力探测决定）�
 - [Lyrico](https://github.com/Replica0110/Lyrico) — 本地音乐标签编辑 / Lyrico 外部编辑协作
 - [ColorOS-Live-Lyrics-Bridge](https://github.com/Andrea-lyz/ColorOS-Live-Lyrics-Bridge) — ColorOS 息屏歌词桥接（lyricInfo 开放协议参考）
 - [AM-Lyrics-for-Flyme](https://github.com/liz963/AM-Lyrics-for-Flyme) / [FlymeLyricBridge](https://github.com/linjunyou04/FlymeLyricBridge) — 魅族 Flyme 状态栏歌词的独立实现，用于机制交叉验证
+- [dwj20011206](https://github.com/dwj20011206) — 酷狗式状态栏歌词（悬浮窗实现、横竖屏独立宽度，PR #258）
+- [WhiteMoon319](https://github.com/WhiteMoon319) — SuperLyricApi 4.0 整首文档发布适配（PR #259）
 - [m3e\_core](https://github.com/Mudit200408/m3e_core) — MD3E UI核心库
 - [m3\_expressive](https://github.com/fabric-apps/m3_expressive) — MD3E 补充组件（M3UndoPill 撤销条、容器变换转场）
 - [MaterialKolor](https://github.com/jordond/MaterialKolor) — 莫奈取色 / Material Design 3 动态配色
@@ -472,6 +478,8 @@ A: 该开关仅在魅族 Flyme 机型上出现（由设备能力探测决定）�
   <a href="https://github.com/huaaaajjj"><img src="https://avatars.githubusercontent.com/u/170057899?v=4&s=80" width="80" height="80" alt="huaaaajjj" title="huaaaajjj" /></a>
   <a href="https://github.com/WeiErLiTeo"><img src="https://avatars.githubusercontent.com/u/222311740?v=4&s=80" width="80" height="80" alt="WeiErLiTeo" title="WeiErLiTeo" /></a>
   <a href="https://github.com/YYan99"><img src="https://avatars.githubusercontent.com/u/74341446?v=4&s=80" width="80" height="80" alt="YYan99" title="YYan99" /></a>
+  <a href="https://github.com/dwj20011206"><img src="https://avatars.githubusercontent.com/u/227370700?v=4&s=80" width="80" height="80" alt="dwj20011206" title="dwj20011206" /></a>
+  <a href="https://github.com/WhiteMoon319"><img src="https://avatars.githubusercontent.com/u/194059949?v=4&s=80" width="80" height="80" alt="WhiteMoon319" title="WhiteMoon319" /></a>
 </p>
 
 ***

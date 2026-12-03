@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/services/remote/remote_storage_config.dart';
 import '../../core/utils/app_toast.dart';
+import '../../widgets/glass/glass_sheet.dart';
 import '../../providers/remote_storage_provider.dart';
 import 'remote_storage_edit_sheet.dart';
 import 'songs_page.dart';
@@ -24,7 +25,7 @@ class RemoteStoragePage extends StatelessWidget {
     RemoteStorageConfig? initial,
   }) async {
     final provider = context.read<RemoteStorageProvider>();
-    final saved = await showM3EModalBottomSheet<bool>(
+    final saved = await showGlassM3EModalSheet<bool>(
       context: context,
       isScrollControlled: true,
       builder: (_) => RemoteStorageEditSheet(initial: initial),
@@ -197,7 +198,7 @@ class _ConfigTile extends StatelessWidget {
       case 'edit':
         onEdit();
       case 'delete':
-        final confirmed = await showM3EModalBottomSheet<bool>(
+        final confirmed = await showGlassM3EModalSheet<bool>(
           context: context,
           builder: (_) => _ConfirmDeleteSheet(name: cfg.name),
         );

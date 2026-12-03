@@ -247,6 +247,53 @@ class SettingsRepository {
     await prefs.setBool(secondaryPlayerEnabledPreferenceKey, enabled);
   }
 
+  /// 液态玻璃外观总开关。默认关闭；开启后底栏 / 悬浮播放器 /
+  /// 页面按钮改用 iOS 风格玻璃绘制，关闭时界面与原来完全一致。
+  /// Android 手机版与 Windows 桌面版生效（TV 不显示该设置）。
+  static const String _keyLiquidGlassEnabled =
+      'settings_liquid_glass_enabled';
+
+  /// 是否启用液态玻璃外观。未设置时默认关闭。
+  Future<bool> getLiquidGlassEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyLiquidGlassEnabled) ?? false;
+  }
+
+  Future<void> setLiquidGlassEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyLiquidGlassEnabled, value);
+  }
+
+  /// 液态玻璃绘制质量档：'standard' | 'ultra'，默认标准档。
+  ///
+  /// 与总开关分开存：关闭玻璃后再次开启沿用上次选的档位。
+  static const String _keyLiquidGlassQuality = 'settings_liquid_glass_quality';
+
+  Future<String> getLiquidGlassQuality() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_keyLiquidGlassQuality) ?? 'standard';
+  }
+
+  Future<void> setLiquidGlassQuality(String value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyLiquidGlassQuality, value);
+  }
+
+  /// 液态玻璃自定义档参数覆盖（JSON 串，见 GlassStyleOverrides.encode）。
+  /// 全量读写；空串 = 无覆盖（与「极致」档一致）。坏数据由 decode 侧逐槽回落。
+  static const String _keyLiquidGlassStyleOverrides =
+      'settings_liquid_glass_style_overrides';
+
+  Future<String> getLiquidGlassStyleOverrides() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_keyLiquidGlassStyleOverrides) ?? '';
+  }
+
+  Future<void> setLiquidGlassStyleOverrides(String value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyLiquidGlassStyleOverrides, value);
+  }
+
   /// 云盘上传「匹配官方曲库」开关（云盘页上传菜单/上传队列面板内切换）。
   /// 默认开启：上传前按文件 MD5 调 KMR 匹配，命中后关联官方歌曲信息
   /// （官方歌名/歌手/歌词/封面）。
@@ -899,6 +946,66 @@ class SettingsRepository {
     accompanyFeatureEnabled.value = v;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_keyAccompanyFeatureEnabled, v);
+  }
+
+  // ===== 酷狗风格状态栏歌词（实验性 Android 选项）=====
+  Future<bool> getStatusBarOverlayMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('settings_dl_status_bar_mode') ?? false;
+  }
+
+  Future<void> setStatusBarOverlayMode(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('settings_dl_status_bar_mode', enabled);
+  }
+
+  Future<int> getStatusBarOverlayFontSize() async {
+    final prefs = await SharedPreferences.getInstance();
+    final value = prefs.getInt('settings_dl_status_bar_size') ?? 14;
+    return const [12, 14, 16, 18, 22].contains(value) ? value : 14;
+  }
+
+  Future<void> setStatusBarOverlayFontSize(int size) async {
+    if (!const [12, 14, 16, 18, 22].contains(size)) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('settings_dl_status_bar_size', size);
+  }
+
+  // 竖屏和横屏分别保存的状态栏歌词宽度（占屏幕宽度百分比）。
+  // 默认竖屏 30%，横屏 55%。
+  static const int statusBarWidthMinPercent = 15;
+  static const int statusBarWidthMaxPercent = 90;
+
+  Future<int> getStatusBarPortraitWidthPercent() async {
+    final prefs = await SharedPreferences.getInstance();
+    return (prefs.getInt('settings_dl_status_bar_portrait_width_pct') ?? 30)
+        .clamp(statusBarWidthMinPercent, statusBarWidthMaxPercent)
+        .toInt();
+  }
+
+  Future<int> getStatusBarLandscapeWidthPercent() async {
+    final prefs = await SharedPreferences.getInstance();
+    return (prefs.getInt('settings_dl_status_bar_landscape_width_pct') ?? 55)
+        .clamp(statusBarWidthMinPercent, statusBarWidthMaxPercent)
+        .toInt();
+  }
+
+  Future<void> setStatusBarPortraitWidthPercent(int percent) async {
+    if (percent < statusBarWidthMinPercent ||
+        percent > statusBarWidthMaxPercent) {
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('settings_dl_status_bar_portrait_width_pct', percent);
+  }
+
+  Future<void> setStatusBarLandscapeWidthPercent(int percent) async {
+    if (percent < statusBarWidthMinPercent ||
+        percent > statusBarWidthMaxPercent) {
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('settings_dl_status_bar_landscape_width_pct', percent);
   }
 
   // ===== 桌面歌词配置 =====

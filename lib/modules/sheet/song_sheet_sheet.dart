@@ -10,6 +10,7 @@ import '../../core/utils/app_toast.dart';
 import '../../data/models/song.dart';
 import '../../services/kugou_api/kugou_api_client.dart';
 import '../../services/kugou_api/kugou_models.dart';
+import '../../widgets/glass/glass_sheet.dart';
 import '../../widgets/md3e_loading_indicator.dart';
 
 /// 曲谱类型：1 吉他 / 2 尤克里里 / 3 钢琴 / 4 简谱。
@@ -34,7 +35,7 @@ String _levelLabel(int instruments, int level) {
 /// /sheet/song（匿名可用），列表项携带酷狗官方 H5 渲染页 jump_url，
 /// 点击用应用内 WebView 打开——谱面是 musicxml/pulu 加密文件，不在客户端解析。
 void showSongSheetSheet(BuildContext context, Song song) {
-  showModalBottomSheet(
+  showGlassModalSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
@@ -48,15 +49,6 @@ void showSongSheetSheet(BuildContext context, Song song) {
       expand: false,
       builder: (innerCtx, scrollController) => Column(
         children: [
-          Container(
-            width: 32,
-            height: 4,
-            margin: const EdgeInsets.only(top: 12, bottom: 8),
-            decoration: BoxDecoration(
-              color: Theme.of(innerCtx).colorScheme.outline,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Row(

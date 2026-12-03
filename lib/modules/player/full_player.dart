@@ -45,6 +45,9 @@ import '../../core/utils/local_lyric_loader.dart';
 import '../../core/utils/app_haptics.dart';
 import '../../core/utils/app_toast.dart';
 import '../../widgets/add_to_playlist_dialog.dart';
+import '../../widgets/glass/glass_controls.dart';
+import '../../widgets/glass/glass_sheet.dart';
+import '../../widgets/scroll_aware_app_bar.dart';
 import '../../main.dart';
 import '../../data/models/album.dart';
 import '../../data/models/song.dart';
@@ -747,7 +750,7 @@ class _FullPlayerState extends State<FullPlayer>
     Song song,
     List<String> artists,
   ) {
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: context,
       // 播放页所有弹层统一用实色背景（全局 M3E 主题默认 0.97 alpha 让背景图透出，
       // 压在封面/壁纸上时内容会透底难辨），逐个调用点显式覆盖。
@@ -2327,7 +2330,7 @@ class _FullPlayerState extends State<FullPlayer>
     if (currentSong == null) {
       return Scaffold(
         backgroundColor: colorScheme.surface,
-        appBar: AppBar(leading: const BackButton()),
+        appBar: AppBar(leading: glassBackLeading(context)),
         body: const Center(child: Text('暂无播放')),
       );
     }
@@ -3441,7 +3444,7 @@ class _FullPlayerState extends State<FullPlayer>
               children: [
                 // 车机模式：面板不可收起，左侧按钮改为「退出车机模式」（二次确认）
                 if (widget.dockMode)
-                IconButton(
+                AppIconButton(
                   icon: const Icon(Icons.close_fullscreen),
                   tooltip: '退出车机模式',
                   onPressed: _confirmExitCarMode,
@@ -4972,7 +4975,7 @@ class _FullPlayerState extends State<FullPlayer>
     if (song == null) return;
 
     // 动态标题原为 ListTile 文案（专辑名/歌手名截断），改宫格后不再需要。
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: rootContext,
       isScrollControlled: true,
       sheetAnimationStyle: isWindowsDesktop
@@ -5239,7 +5242,7 @@ class _FullPlayerState extends State<FullPlayer>
                               active: false,
                               onTap: () {
                                 Navigator.pop(sheetContext);
-                                showM3EModalBottomSheet(
+                                showGlassM3EModalSheet(
                                   context: rootContext,
                                   isScrollControlled: true,
                                   backgroundColor: Theme.of(
@@ -5277,7 +5280,7 @@ class _FullPlayerState extends State<FullPlayer>
 
   /// 界面设置：二级菜单弹层（歌词显示设置 / 评论设置 / 音乐频谱）。
   void _showMoreSettingsSheet(BuildContext rootContext) {
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: rootContext,
       isScrollControlled: true,
       sheetAnimationStyle: isWindowsDesktop
@@ -5298,16 +5301,7 @@ class _FullPlayerState extends State<FullPlayer>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // MD3E 拖拽把手
-                  Container(
-                    width: 32,
-                    height: 4,
-                    margin: const EdgeInsets.only(top: 12, bottom: 4),
-                    decoration: BoxDecoration(
-                      color: colorScheme.outline.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
+                  // 把手由玻璃 pane 提供，这里不再自绘。
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
                     child: Align(
@@ -5346,7 +5340,7 @@ class _FullPlayerState extends State<FullPlayer>
                   ),
                   // 歌手写真背景（原一级菜单开关收纳到二级菜单）
                   Consumer<ThemeProvider>(
-                    builder: (context, theme, _) => SwitchListTile(
+                    builder: (context, theme, _) => AppSwitchTile(
                       title: const Text('歌手写真背景'),
                       value: theme.useArtistPhotoBackground,
                       onChanged: theme.setUseArtistPhotoBackground,
@@ -5359,7 +5353,7 @@ class _FullPlayerState extends State<FullPlayer>
                   if (!kTvBuild)
                     ValueListenableBuilder<bool>(
                       valueListenable: SettingsRepository.songDanmakuEnabled,
-                      builder: (context, enabled, _) => SwitchListTile(
+                      builder: (context, enabled, _) => AppSwitchTile(
                         title: const Text('歌曲弹幕'),
                         subtitle: Text(
                           enabled
@@ -5376,7 +5370,7 @@ class _FullPlayerState extends State<FullPlayer>
                     ),
                   // 音乐频谱环绕：Android / Windows 都支持（同一套通道协议）
                   if (supportsMusicSpectrum)
-                    SwitchListTile(
+                    AppSwitchTile(
                       title: const Text('音乐频谱环绕'),
                       subtitle: Text(
                         _spectrumEnabled
@@ -5400,7 +5394,7 @@ class _FullPlayerState extends State<FullPlayer>
                     builder: (context, status, _) => Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        SwitchListTile(
+                        AppSwitchTile(
                           title: const Text('专辑动态封面'),
                           subtitle: const Text('封面播放专辑动态封面短视频'),
                           value: _dynamicCoverEnabled,
@@ -5429,7 +5423,7 @@ class _FullPlayerState extends State<FullPlayer>
                     StatefulBuilder(
                       builder: (context, setSheetState) => FutureBuilder<bool>(
                         future: SettingsRepository().getDepthCoverEnabled(),
-                        builder: (context, snap) => SwitchListTile(
+                        builder: (context, snap) => AppSwitchTile(
                           title: const Text('3D 封面'),
                           value: snap.data ?? false,
                           onChanged: (v) {
@@ -5454,7 +5448,7 @@ class _FullPlayerState extends State<FullPlayer>
   /// 评论显示设置：调节楼主 / 楼中楼字体大小。
   /// 楼中楼字号 = 楼主 - 1（自动计算，不暴露独立设置）。
   void _showCommentDisplaySheet(BuildContext rootContext) {
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: rootContext,
       isScrollControlled: true,
       backgroundColor: Theme.of(rootContext).colorScheme.surfaceContainerLow,
@@ -5472,17 +5466,6 @@ class _FullPlayerState extends State<FullPlayer>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Center(
-                      child: Container(
-                        width: 32,
-                        height: 4,
-                        margin: const EdgeInsets.only(bottom: 12),
-                        decoration: BoxDecoration(
-                          color: colorScheme.outline.withValues(alpha: 0.4),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
                     Text(
                       '评论显示设置',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -5776,7 +5759,7 @@ class _FullPlayerState extends State<FullPlayer>
   /// 弹出 MD3 风格播放页的歌词显示设置面板（字号/行间距/字体）。
   /// 与 Apple Music 风格的 `LyricPreferences` 完全独立。
   void _showLyricPreferencesSheet(BuildContext context) {
-    showM3EModalBottomSheet(
+    showGlassM3EModalSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
