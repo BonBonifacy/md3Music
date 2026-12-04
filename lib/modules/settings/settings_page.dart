@@ -91,10 +91,6 @@ import '../../widgets/apple_lyrics/utils/lyric_credit_filter.dart';
 import '../../widgets/md3_lyric_preferences.dart';
 import 'lyric_animation_settings_page.dart';
 import '../../widgets/seed_color_picker.dart';
-import '../../widgets/settings_preview/cover_dynamic_preview.dart';
-import '../../widgets/settings_preview/lyric_effect_preview.dart';
-import '../../widgets/settings_preview/player_background_preview.dart';
-import '../../widgets/settings_preview/player_chrome_preview.dart';
 import '../../widgets/settings_preview/shell_layout_preview.dart';
 import '../../widgets/usb_exclusive_section.dart';
 import '../../widgets/audio_offload_page_body.dart';
@@ -107,6 +103,11 @@ import '../sound/sounds_page.dart';
 import 'equalizer_settings_page.dart';
 import 'desktop_lyric_settings_panel.dart';
 import 'settings_group_heading.dart';
+import 'settings_section.dart';
+import 'settings_slider_row.dart';
+import 'settings_related.dart';
+import 'settings_related_card.dart';
+import '../player/full_player_route.dart' show openFullPlayer;
 import 'settings_navigation.dart';
 import 'settings_two_pane.dart';
 import 'windows_settings_runtime.dart';
@@ -227,8 +228,8 @@ class _SettingsPageState extends State<SettingsPage>
   bool _listenStatsRecordingEnabled = true;
   // 新版本提醒开关（默认开启，关闭后启动时不再查询 GitHub Release）
   bool _updateReminderEnabled = true;
-  // 还原旧版桌面图标（默认沿用当前图标，仅 Android 提供）
-  bool _legacyAppIconEnabled = false;
+  // Android 桌面图标模式（'modern' / 'legacy' / 'minimal_red_note'，仅 Android 提供）
+  String _appIcon = 'modern';
   // 上次已提醒的新版本号（形如 5.6.5，空串=无）。用于「更新最新版本」副标题提示。
   String _pendingUpdateVersion = '';
   // 本地 API 服务器重启中（在线音乐区块显示加载态）
@@ -521,7 +522,11 @@ class _SettingsPageState extends State<SettingsPage>
   String _musicHapticsScope = 'playerPage';
   // 设置搜索：输入框控制器 + 当前查询词
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   String _searchQuery = '';
+
+  /// 搜索「最近查看」条目 (label, category, subpage)
+  List<(String, String, String)> _recentEntries = const [];
 
   @override
   void initState() {
@@ -538,6 +543,7 @@ class _SettingsPageState extends State<SettingsPage>
     );
     _loadSettings();
     _loadVersion();
+    unawaited(_loadRecentEntries());
     if (!kTvBuild) _loadLyricPushSettings();
     _loadAndroidSdkVersion();
     _loadFlymeStatusBarLyric();
@@ -579,6 +585,7 @@ class _SettingsPageState extends State<SettingsPage>
   void dispose() {
     _sectionTransition.dispose();
     _searchController.dispose();
+    _searchFocusNode.dispose();
     if (!kTvBuild) {
       LyriconProviderService.instance.removeListener(_onLyriconStateChanged);
     }
@@ -997,8 +1004,7 @@ class _SettingsPageState extends State<SettingsPage>
         .getAmLandscapeEdgeFade();
     final updateReminderEnabled = await _settingsRepository
         .getUpdateReminderEnabled();
-    final legacyAppIconEnabled = await _settingsRepository
-        .getLegacyAppIconEnabled();
+    final appIcon = await _settingsRepository.getAppIconMode();
     final pendingUpdateVersion = await _settingsRepository
         .getUpdateLastNotifiedVersion();
     final desktopModeEnabled = await _settingsRepository
@@ -1035,7 +1041,7 @@ class _SettingsPageState extends State<SettingsPage>
       _uploadListeningDuration = uploadListeningDuration;
       _listenStatsRecordingEnabled = listenStatsRecordingEnabled;
       _updateReminderEnabled = updateReminderEnabled;
-      _legacyAppIconEnabled = legacyAppIconEnabled;
+      _appIcon = appIcon;
       _pendingUpdateVersion = pendingUpdateVersion;
       // 桌面布局改为直读全局判定源，这里同步全局值而非本地字段。
       // 写全局源而不是仅记日志：app.dart 的启动同步可能尚未跑到
@@ -1208,13 +1214,14 @@ class _SettingsPageState extends State<SettingsPage>
     await _settingsRepository.setUpdateReminderEnabled(value);
   }
 
-  /// 通过 Android activity-alias 切换桌面图标；失败时保持开关原值。
-  Future<void> _setLegacyAppIconEnabled(bool value) async {
+  /// 通过 Android activity-alias 切换桌面图标；失败时保持原值。
+  /// mode ∈ 'modern' / 'legacy' / 'minimal_red_note'（zzzhhe999 投稿图标）。
+  Future<void> _setAppIcon(String mode) async {
     AppHaptics.lightImpact(HapticCategory.control);
     try {
-      await _appIconChannel.invokeMethod<void>('setLegacyIcon', value);
-      await _settingsRepository.setLegacyAppIconEnabled(value);
-      if (mounted) setState(() => _legacyAppIconEnabled = value);
+      await _appIconChannel.invokeMethod<void>('setIcon', mode);
+      await _settingsRepository.setAppIconMode(mode);
+      if (mounted) setState(() => _appIcon = mode);
     } on PlatformException catch (error) {
       if (!mounted) return;
       showToast('切换应用图标失败：${error.message ?? error.code}');
@@ -1222,6 +1229,110 @@ class _SettingsPageState extends State<SettingsPage>
       if (!mounted) return;
       showToast('当前 Android 构建不支持切换应用图标');
     }
+  }
+
+  /// 桌面图标模式的中文显示名（关于页副标题与选择列表共用）。
+  static const Map<String, String> _appIconLabels = {
+    'modern': '默认图标（渐变音符）',
+    'legacy': '旧版图标（紫底音符）',
+    'minimal_red_note': '红底音符图标（社区投稿）',
+  };
+
+  /// 弹出桌面图标选择列表（仅 Android 渲染入口可达）。
+  void _showAppIconPicker(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.sm,
+                AppSpacing.lg,
+                AppSpacing.sm,
+              ),
+              child: Text(
+                '选择桌面图标（切换后桌面图标立即生效，不打断播放）',
+                style: Theme.of(sheetCtx).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(sheetCtx).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            for (final mode in const [
+              'modern',
+              'legacy',
+              'minimal_red_note',
+            ])
+              _buildAppIconOption(sheetCtx, mode),
+            const SizedBox(height: AppSpacing.sm),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 选择列表里的一行：缩略预览 + 名称 + 当前勾选态。
+  Widget _buildAppIconOption(BuildContext sheetCtx, String mode) {
+    final cs = Theme.of(sheetCtx).colorScheme;
+    final selected = _appIcon == mode;
+    return ListTile(
+      leading: _buildAppIconPreview(mode, 40),
+      title: Text(_appIconLabels[mode] ?? mode),
+      subtitle: mode == 'minimal_red_note'
+          ? const Text('来自社区 @zzzhhe999 的投稿图标')
+          : null,
+      trailing: Icon(
+        selected ? Icons.check_circle : Icons.radio_button_unchecked,
+        color: selected ? cs.primary : cs.outline,
+      ),
+      onTap: selected
+          ? null
+          : () {
+              // ignore: discarded_futures
+              _setAppIcon(mode);
+              Navigator.of(sheetCtx).pop();
+            },
+    );
+  }
+
+  /// 图标缩略预览：minimal_red_note 用背景层叠前景层，其余直接引资产图。
+  Widget _buildAppIconPreview(String mode, double size) {
+    if (mode == 'minimal_red_note') {
+      // 投稿素材是自适应图标三件套：background 满版铺开，圆角由系统遮罩裁。
+      // 直接铺进列表就是直角方块，和旁边自带圆角的 legacy 缩略图不是一回事，
+      // 这里按同样的圆角比例裁一次，三张预览才像同一套图标。
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(size * 0.22),
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.asset(
+                'assets/icon-contributions/minimal-red-note-background.png',
+                fit: BoxFit.cover,
+              ),
+              Image.asset(
+                'assets/icon-contributions/minimal-red-note-foreground.png',
+                fit: BoxFit.contain,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return Image.asset(
+      mode == 'legacy'
+          ? 'assets/images/app_icon_legacy.webp'
+          : 'assets/images/app_icon.webp',
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+    );
   }
 
   /// 清理 3D 封面深度图缓存（确认后执行；模型文件不受影响）。
@@ -1254,6 +1365,54 @@ class _SettingsPageState extends State<SettingsPage>
         });
       }
     }
+  }
+
+  Future<void> _loadRecentEntries() async {
+    final entries = await _settingsRepository.loadRecentSettingsEntries();
+    // 过滤掉已不存在的 label（重排后可能失效）
+    final labels = kSettingsSearchIndex.map((e) => e.label).toSet();
+    final valid = entries.where((e) => labels.contains(e.$1)).toList();
+    if (!mounted) return;
+    setState(() => _recentEntries = valid);
+  }
+
+  /// 顶栏「预览真实播放页」入口。
+  ///
+  /// 车机模式下常驻播放器面板本身就是实时预览，且 openFullPlayer 有守卫
+  /// （full_player_route.dart:444，双实例会翻倍帧率与发热），直接不显示。
+  List<Widget> _buildPlayerPreviewActions() {
+    if (context.read<CarModeProvider>().active) return const [];
+    final action = AppIconButton(
+      icon: const Icon(Icons.smart_display_outlined),
+      tooltip: '预览真实播放页',
+      onPressed: _openPlayerPreview,
+    );
+    return [
+      kTvBuild
+          ? DpadFocusable(onSelect: _openPlayerPreview, child: action)
+          : action,
+    ];
+  }
+
+  /// 从二级/三级页跳回总览并聚焦搜索框。
+  void _jumpToSearch() {
+    if (_activeSection == null && _activeSubpage == null) {
+      _searchFocusNode.requestFocus();
+      return;
+    }
+    _navigateTo(category: null, subpage: null, forward: false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocusNode.requestFocus();
+    });
+  }
+
+  void _openPlayerPreview() {
+    if (context.read<PlayerProvider>().currentSong == null) {
+      showToast('先播放一首歌，再预览播放页', long: true);
+      return;
+    }
+    AppHaptics.lightImpact(HapticCategory.navigation);
+    openFullPlayer(context);
   }
 
   @override
@@ -1298,19 +1457,34 @@ class _SettingsPageState extends State<SettingsPage>
                       : _closeSection,
                 ),
           title: _buildAppBarTitle(level, category),
-          // 玻璃态栏体透明 + alpha 遮罩（与听书页同款，关掉 elevation 边界）；
-          // 非玻璃态保持原 AppBar 默认栏体，逐像素不变。
-          backgroundColor: glassAppBarFloats() ? Colors.transparent : null,
-          scrolledUnderElevation: 0,
-          surfaceTintColor: Colors.transparent,
-          flexibleSpace: glassAppBarFloats() ? const GlassTopMask() : null,
+          // 播放页样式相关页面顶栏右侧常驻「预览真实播放页」入口：
+          // 取代原来 4 个手写模拟预览卡（与真实渲染必然有偏差，且是播放页的
+          // 第二实现）。点击直接进 FullPlayer 看当前设置的真实效果。
           actions: [
+            // 二级/三级页没有搜索框：给一个搜索入口，一键回总览并聚焦输入框。
+            // 桌面外壳仍隐藏（左栏分类树已足够）；TV 无文本输入也隐藏。
+            if (!kDesktopModeEnabled.value &&
+                !kTvBuild &&
+                level != SettingsLevel.overview)
+              IconButton(
+                icon: const Icon(Icons.search),
+                tooltip: '搜索设置',
+                onPressed: _jumpToSearch,
+              ),
+            if (_activeSection == '播放页样式')
+              ..._buildPlayerPreviewActions(),
             IconButton(
               icon: const Icon(Icons.download_outlined),
               tooltip: '下载管理',
               onPressed: () => openDownloads(context),
             ),
           ],
+          // 玻璃态栏体透明 + alpha 遮罩（与听书页同款，关掉 elevation 边界）；
+          // 非玻璃态保持原 AppBar 默认栏体，逐像素不变。
+          backgroundColor: glassAppBarFloats() ? Colors.transparent : null,
+          scrolledUnderElevation: 0,
+          surfaceTintColor: Colors.transparent,
+          flexibleSpace: glassAppBarFloats() ? const GlassTopMask() : null,
           // 统一对齐规则：设置页内部的一/二/三级页面一律居中；
           // 总览页则按「是否为底部导航栏可直达的一级页面」判定
           centerTitle:
@@ -1388,8 +1562,13 @@ class _SettingsPageState extends State<SettingsPage>
                     !kTvBuild &&
                     _searchQuery.trim().isNotEmpty)
                   ..._buildSearchResults(colorScheme)
-                else
+                else ...[
+                  if (!kDesktopModeEnabled.value &&
+                      !kTvBuild &&
+                      _recentEntries.isNotEmpty)
+                    _buildRecentEntriesRow(colorScheme),
                   ..._buildCategoryEntries(colorScheme),
+                ],
                 const Gap(AppSpacing.xxl),
               ],
             )
@@ -1585,6 +1764,16 @@ class _SettingsPageState extends State<SettingsPage>
       });
       _sectionTransition.duration = const Duration(milliseconds: 160);
       _sectionTransition.forward();
+      // 搜索/关联卡片置位的「全部展开」只作用于这一次进页：等淡入帧完成后
+      // 复位，用户后续手动进页仍是折叠态。不能靠 dispose —— Windows 下
+      // 设置页由 IndexedStack 保活，dispose 不触发。
+      if (kSettingsRevealAllSections.value) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (kSettingsRevealAllSections.value) {
+            kSettingsRevealAllSections.value = false;
+          }
+        });
+      }
     });
   }
 
@@ -1623,7 +1812,8 @@ class _SettingsPageState extends State<SettingsPage>
     SettingsCategory(
       title: '外观',
       icon: Icons.palette_outlined,
-      description: '主题、字体与界面背景',
+      description: '主题、字体、导航与界面背景',
+      group: SettingsGroup.interface,
       subpages: [
         SettingsSubpage(
           title: '主题与配色',
@@ -1637,6 +1827,9 @@ class _SettingsPageState extends State<SettingsPage>
           icon: Icons.tune_rounded,
           description: '液态玻璃全部参数的自定义调节',
           builder: _buildGlassCustomSubpage,
+          // 不常驻：仅当在「主题与配色」选择「自定义」档后，
+          // 底部才出现「自定义调节」入口跳到这里。
+          hideEntry: true,
         ),
         SettingsSubpage(
           title: '字体与显示',
@@ -1668,6 +1861,7 @@ class _SettingsPageState extends State<SettingsPage>
       title: '播放页样式',
       icon: Icons.music_note_outlined,
       description: '播放页风格与视觉效果',
+      group: SettingsGroup.interface,
       leading: _buildPlayerStyleLeading,
       body: _buildPlayerStyleTail,
       subpages: [
@@ -1720,7 +1914,7 @@ class _SettingsPageState extends State<SettingsPage>
       title: '歌词',
       icon: Icons.lyrics_outlined,
       description: Platform.isWindows ? '设备歌词显示' : '歌词推送与设备显示',
-      body: _buildLyricTail,
+      group: SettingsGroup.interface,
       subpages: [
         if (!kTvBuild && !Platform.isWindows) ...[
           SettingsSubpage(
@@ -1736,12 +1930,29 @@ class _SettingsPageState extends State<SettingsPage>
           description: '桌面、蓝牙、锁屏与状态栏歌词',
           builder: _buildDeviceLyricSubpage,
         ),
+        SettingsSubpage(
+          title: '歌词内容',
+          icon: Icons.subject_outlined,
+          description: '副行显示范围、歌词作者信息与过滤规则',
+          builder: _buildLyricTail,
+        ),
       ],
     ),
+    // 震动反馈：依赖 Android Vibrator，桌面端无对应硬件能力。紧跟「歌词」
+    // 之后（用户要求的排布），归 interface 组才能渲染在歌词下方。
+    if (supportsHaptics)
+      SettingsCategory(
+        title: '震动反馈',
+        icon: Icons.vibration,
+        description: '触感反馈与音乐节奏震动',
+        group: SettingsGroup.interface,
+        body: _buildHapticsSection,
+      ),
     SettingsCategory(
       title: '播放',
       icon: Icons.play_circle_outline,
-      description: '音质、音效与播放行为',
+      description: '音质、音效、播放行为与输出',
+      group: SettingsGroup.playback,
       subpages: [
         SettingsSubpage(
           title: '音质与输出',
@@ -1788,72 +1999,117 @@ class _SettingsPageState extends State<SettingsPage>
           description: '评论区显示、滑动切歌与歌单排序',
           builder: _buildListInteractionSubpage,
         ),
+        // USB 独占输出：依赖 Android USB Host + native cpp（UAC1 DAC 直写 usbdevfs）。
+        // 从原一级分类降为三级子页，减少一级入口；内容与门控不变。
+        if (supportsUsbExclusive)
+          SettingsSubpage(
+            title: 'USB 独占',
+            icon: Icons.usb,
+            description: '独占输出、高规格输出与设备状态',
+            builder: (colorScheme) => UsbExclusiveSection(
+              onAutoPause: () => context.read<PlayerProvider>().pause(),
+            ),
+          ),
       ],
     ),
-    // 震动反馈：依赖 Android Vibrator，桌面端无对应硬件能力
-    if (supportsHaptics)
-      SettingsCategory(
-        title: '震动反馈',
-        icon: Icons.vibration,
-        description: '总开关与各交互类别的震动细分，以及跟随鼓点的音乐节奏震动',
-        body: _buildHapticsSection,
-      ),
-    // USB 独占输出：依赖 Android USB Host + native cpp（UAC1 DAC 直写 usbdevfs）
-    if (supportsUsbExclusive)
-      SettingsCategory(
-        title: 'USB 独占',
-        icon: Icons.usb,
-        description: '独占输出与设备状态',
-        body: (colorScheme) => UsbExclusiveSection(
-          onAutoPause: () => context.read<PlayerProvider>().pause(),
-        ),
-      ),
+    // 「设备」「应用」不再作为收纳容器：子项直接平铺到一级，少一次点击。
     // TV 构建：遥控器模式（正常构建不编入）
-    if (kTvBuild) ...[
-      // search: 遥控 D-pad 焦点 电视
+    if (kTvBuild)
       SettingsCategory(
         title: '遥控器',
         icon: Icons.settings_remote_outlined,
         description: 'D-pad 导航与按键操作',
+        group: SettingsGroup.device,
         body: _buildRemoteControlSection,
       ),
-    ],
-    SettingsCategory(
-      title: '主页管理',
-      icon: Icons.tab_outlined,
-      description: '主页标签显示与排序',
-      body: _buildTabManagementSection,
-    ),
-    // 桌面快捷方式：Android 应用图标长按快捷入口（quick_actions_android）
+    // 桌面快捷方式：Android 应用图标长按快捷入口（quick_actions_android），
+    // 归「应用与管理」组（与主页管理同组）。
     if (supportsDesktopShortcut)
       SettingsCategory(
         title: '桌面快捷方式',
         icon: Icons.bolt_outlined,
         description: '应用图标长按快捷入口',
+        group: SettingsGroup.app,
         body: _buildDesktopShortcutSection,
       ),
+    SettingsCategory(
+      title: '主页管理',
+      icon: Icons.tab_outlined,
+      description: '主页标签显示与排序',
+      group: SettingsGroup.app,
+      body: _buildTabManagementSection,
+    ),
     SettingsCategory(
       title: 'AI 代理',
       icon: Icons.smart_toy_outlined,
       description: 'MCP 接口、访问令牌与只读模式',
+      group: SettingsGroup.app,
       body: _buildAiAgentSection,
     ),
     SettingsCategory(
       title: '缓存与数据',
       icon: Icons.storage_outlined,
       description: '本地服务与数据维护',
+      group: SettingsGroup.app,
       body: _buildCacheSection,
     ),
     SettingsCategory(
       title: '关于',
       icon: Icons.info_outline,
       description: '版本、帮助与许可',
+      group: SettingsGroup.app,
       body: _buildAboutSection,
     ),
     // 可选扩展：宿主注入的额外分类（默认无）。扩展点类型与语义保持不变，
     // 转换后无三级子页，二级页直接渲染其内容。
     ...?(SettingsPage.extraCategories?.map(settingsCategoryFromLegacy)),
   ];
+
+  /// 本页的「猜你想找」卡片：找出 anchor 落在本页 (category, subpage) 的关系，
+  /// 过滤掉当前平台不存在的目标，最多 3 行。无可用关系时不渲染。
+  Widget _buildRelatedCard(
+    String category,
+    String subpage,
+    ColorScheme colorScheme,
+  ) {
+    final rows = <({String label, String reason, SettingsTarget target})>[];
+    for (final relation in kSettingsRelations) {
+      if (relation.anchor.category != category ||
+          relation.anchor.subpage != subpage) {
+        continue;
+      }
+      final targetEntry = kSettingsSearchIndex.where(
+        (e) => relation.related.matches(e),
+      );
+      if (!targetEntry.any(_entryAvailable)) continue;
+      rows.add(
+        (
+          label: relation.related.label,
+          reason: relation.reason,
+          target: relation.related,
+        ),
+      );
+    }
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return SettingsRelatedCard(
+      rows: rows,
+      colorScheme: colorScheme,
+      onTap: _openRelatedTarget,
+    );
+  }
+
+  /// 卡片行点击：按目标三元组跳转。独立整屏页（歌词动画）的条目在索引里
+  /// subpage 为空，落到二级页——用户可从二级页的「歌词动画」入口再进整屏页。
+  void _openRelatedTarget(SettingsTarget target) {
+    final entry = kSettingsSearchIndex.where((e) => target.matches(e));
+    if (entry.isEmpty || !entry.any(_entryAvailable)) return;
+    kSettingsRevealAllSections.value = true;
+    _navigateTo(
+      category: target.category,
+      subpage: target.subpage.isEmpty ? null : target.subpage,
+      forward: true,
+    );
+  }
 
   /// 二级/三级页面内容。
   /// 三级：直接渲染子页构建器；二级：leading → 三级入口列表 → body。
@@ -1865,42 +2121,90 @@ class _SettingsPageState extends State<SettingsPage>
     if (category == null) return const SizedBox.shrink();
     if (level == SettingsLevel.subpage) {
       final subpage = category.subpageNamed(_activeSubpage);
-      if (subpage != null) return subpage.builder(colorScheme);
+      if (subpage != null) {
+        final card = _buildRelatedCard(category.title, subpage.title, colorScheme);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [subpage.builder(colorScheme), card],
+        );
+      }
     }
     final leading = category.leading;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (leading != null) leading(colorScheme),
-        for (var i = 0; i < category.subpages.length; i++)
+        for (final subpage in category.subpages.where((s) => !s.hideEntry))
           _buildSubpageEntry(
-            category.subpages[i],
+            subpage,
             colorScheme,
-            first: leading == null && i == 0,
+            first: leading == null && subpage == category.subpages.first,
           ),
         if (category.body != null) category.body!(colorScheme),
       ],
     );
   }
 
-  /// 分类总览条目列表
+  /// 搜索「最近查看」chips（总览页搜索框下方）。用 ActionChip 而非 ListTile，
+  /// 不进搜索索引。
+  Widget _buildRecentEntriesRow(ColorScheme colorScheme) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.sm,
+        AppSpacing.lg,
+        0,
+      ),
+      child: Wrap(
+        spacing: AppSpacing.sm,
+        children: [
+          for (final entry in _recentEntries.take(5))
+            ActionChip(
+              avatar: Icon(
+                Icons.history,
+                size: 14,
+                color: colorScheme.onSurfaceVariant,
+              ),
+              label: Text(
+                entry.$1,
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              onPressed: () {
+                final hit = kSettingsSearchIndex.where(
+                  (e) =>
+                      e.label == entry.$1 &&
+                      e.category == entry.$2 &&
+                      e.subpage == entry.$3,
+                );
+                if (hit.isEmpty) return;
+                _openSearchResult(hit.first);
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 分类总览条目列表。
+  ///
+  /// 按 [SettingsCategory.group] 声明渲染，不再用 take/skip 按下标切片：
+  /// `_categories` 含平台条件元素（kTvBuild / supportsXxx），下标会随构建
+  /// 变化，旧写法在 TV 下把「遥控器」塞进「播放与音频」、Windows 下把
+  /// 「关于」挤进只有一行的「更多设置」。空分组不渲染标题。
   List<Widget> _buildCategoryEntries(ColorScheme colorScheme) {
     final categories = _categories;
-    return [
-      _buildGroupLabel('界面与显示', colorScheme, first: true),
-      for (final c in categories.take(3)) _buildCategoryEntry(c, colorScheme),
-      _buildGroupLabel('播放与音频', colorScheme),
-      for (final c in categories.skip(3).take(2))
-        _buildCategoryEntry(c, colorScheme),
-      _buildGroupLabel('应用与管理', colorScheme),
-      for (final c in categories.skip(5).take(5))
-        _buildCategoryEntry(c, colorScheme),
-      if (categories.length > 10) ...[
-        _buildGroupLabel('更多设置', colorScheme),
-        for (final c in categories.skip(10))
-          _buildCategoryEntry(c, colorScheme),
-      ],
-    ];
+    final result = <Widget>[];
+    var first = true;
+    for (final group in SettingsGroup.values) {
+      final inGroup = categories.where((c) => c.group == group).toList();
+      if (inGroup.isEmpty) continue;
+      result.add(_buildGroupLabel(group.label, colorScheme, first: first));
+      first = false;
+      for (final c in inGroup) {
+        result.add(_buildCategoryEntry(c, colorScheme));
+      }
+    }
+    return result;
   }
 
   /// 分类条目（一级 → 二级）
@@ -2021,6 +2325,44 @@ class _SettingsPageState extends State<SettingsPage>
   /// 按查询词过滤搜索索引（label + aliases 包含匹配）。
   /// 索引由 scripts/tools/gen_settings_search_index.dart 从本文件源码生成，
   /// 新增/改名/下钻设置项后重新生成即可，无需手工维护条目。
+  /// 当前构建/平台是否存在该索引条目对应的 UI。
+  ///
+  /// 索引是编译期常量，看不穿运行时平台判定，故搜索与「猜你想找」卡片共用此处
+  /// 的唯一判定，避免「搜得到但页面空白」或「卡片能点但页面空白」。
+  bool _entryAvailable(
+    ({String label, String category, String subpage, String aliases}) e,
+  ) {
+    if (!kDepthCoverAvailable &&
+        const {
+          '3D 封面',
+          '3D 封面强度',
+          'AI 背景修补',
+          '清理深度图缓存',
+        }.contains(e.label)) {
+      return false;
+    }
+    if (!kStemSeparationAvailable &&
+        const {'在线伴奏', '端侧分离'}.contains(e.label)) {
+      return false;
+    }
+    // P1 后 USB 独占从一级分类降为「播放」下的三级子页，门控按 subpage 判定。
+    if (!supportsUsbExclusive && e.subpage == 'USB 独占') return false;
+    if (!supportsSystemAudioEffects &&
+        _kAndroidOnlyAudioLabels.contains(e.label)) {
+      return false;
+    }
+    // 硬件解码播放：offload/MediaCodec 为 Android 专属，桌面端整页隐藏
+    if (!supportsAudioOffload && e.subpage == '硬件解码播放') return false;
+    if (!isAndroidPlatform && _kAndroidOnlySpectrumLabels.contains(e.label)) {
+      return false;
+    }
+    if (!carWithEntryAllowed(e, carWithSupported: _carWithUiSupported)) {
+      return false;
+    }
+    if (Platform.isWindows && e.label == '歌词推送') return false;
+    return true;
+  }
+
   List<({String label, String category, String subpage, String aliases})>
   _searchResults(String query) {
     final q = query.trim().toLowerCase();
@@ -2028,37 +2370,8 @@ class _SettingsPageState extends State<SettingsPage>
     // 合并宿主注入的额外索引条目（默认无）：老三元组没有三级页，补空串
     final entries =
         <({String label, String category, String subpage, String aliases})>[
-          // 过滤掉当前构建/平台**不存在对应 UI** 的条目，否则搜索会跳到空分类：
-          //  · 3D 封面：lite 包不带深度模型（kDepthCoverAvailable）
-          //  · 伴奏来源：lite 包无端侧分离，整个来源单选块不渲染（kStemSeparationAvailable）
-          //  · USB 独占：桌面端整块隐藏（依赖 Android USB Host + native cpp）
-          //  · 音效链：桌面端隐藏（依赖 Android AudioSession 绑定音效）
-          //
-          // 索引本身是**编译期**常量：生成器只认 kTvBuild 这类 const 旗标，
-          // 看不穿运行时平台判定，故只能在这里按能力过滤。
           for (final e in kSettingsSearchIndex)
-            if ((kDepthCoverAvailable ||
-                    !const {
-                      '3D 封面',
-                      '3D 封面强度',
-                      'AI 背景修补',
-                      '清理深度图缓存',
-                    }.contains(e.label)) &&
-                (kStemSeparationAvailable ||
-                    !const {
-                      '在线伴奏',
-                      '端侧分离',
-                    }.contains(e.label)) &&
-                (supportsUsbExclusive || e.category != 'USB 独占') &&
-                (supportsSystemAudioEffects ||
-                    !_kAndroidOnlyAudioLabels.contains(e.label)) &&
-                // 硬件解码播放：offload/MediaCodec 为 Android 专属，桌面端整页隐藏
-                (supportsAudioOffload || e.subpage != '硬件解码播放') &&
-                (isAndroidPlatform ||
-                    !_kAndroidOnlySpectrumLabels.contains(e.label)) &&
-                carWithEntryAllowed(e, carWithSupported: _carWithUiSupported) &&
-                (!Platform.isWindows || e.label != '歌词推送'))
-              e,
+            if (_entryAvailable(e)) e,
           for (final e in SettingsPage.extraSearchIndexEntries ?? const [])
             (
               label: e.label,
@@ -2081,6 +2394,7 @@ class _SettingsPageState extends State<SettingsPage>
     final bool glass = kLiquidGlassSupported && kLiquidGlassEnabled.value;
     final Widget field = TextField(
       controller: _searchController,
+      focusNode: _searchFocusNode,
       contextMenuBuilder: buildAppTextContextMenu,
       onChanged: (v) => setState(() => _searchQuery = v),
       textInputAction: TextInputAction.search,
@@ -2175,6 +2489,19 @@ class _SettingsPageState extends State<SettingsPage>
   ) {
     _searchController.clear();
     setState(() => _searchQuery = '');
+    // 记录最近查看（导航历史，不进「还原所有设置」白名单）
+    unawaited(_settingsRepository.addRecentSettingsEntry(
+      label: entry.label,
+      category: entry.category,
+      subpage: entry.subpage,
+    ));
+    setState(() {
+      _recentEntries = [
+        (entry.label, entry.category, entry.subpage),
+        ..._recentEntries.where((e) => e.$1 != entry.label),
+      ].take(5).toList();
+    });
+    kSettingsRevealAllSections.value = true;
     _navigateTo(
       category: entry.category,
       subpage: entry.subpage.isEmpty ? null : entry.subpage,
@@ -2478,7 +2805,7 @@ class _SettingsPageState extends State<SettingsPage>
         // search-item: 桌面歌词外观 | 双行 单行 行数 透明度 不透明度 背景 黑底
         // search-item: 桌面歌词外观 | 渐变 配色 颜色 已唱 未唱 预设 锁定 解锁 点击穿透 允许左右移动 横向拖动
         const DesktopLyricSettingsPanel(),
-        _buildGroupLabel('蓝牙歌词', colorScheme),
+        _buildGroupLabel('蓝牙设备歌词', colorScheme),
         // search: 蓝牙
         AppSwitchTile(
           title: const Text('蓝牙歌词'),
@@ -2489,7 +2816,6 @@ class _SettingsPageState extends State<SettingsPage>
           onChanged: Platform.isWindows
               ? null
               : (value) async {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _bluetoothLyricEnabled = value);
                   await _settingsRepository.setBluetoothLyricEnabled(value);
                   // 同步到歌词服务（启停定时器）和原生端（元数据替换开关）
@@ -2508,12 +2834,11 @@ class _SettingsPageState extends State<SettingsPage>
           onChanged: Platform.isWindows
               ? null
               : (value) async {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _bluetoothLyricCompressArt = value);
                   await _settingsRepository.setBluetoothLyricCompressArt(value);
                 },
         ),
-        _buildGroupLabel('锁屏歌词', colorScheme),
+        // 单行分组去掉标题（U2）：「锁屏歌词（实验性）」自身已表达语义
         // search: 锁屏
         AppSwitchTile(
           title: const Text('锁屏歌词（实验性）'),
@@ -2525,7 +2850,6 @@ class _SettingsPageState extends State<SettingsPage>
           onChanged: Platform.isWindows
               ? null
               : (value) async {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _lockScreenLyricEnabled = value);
                   await _settingsRepository.setLockScreenLyricEnabled(value);
                   // 同步到歌词服务（启停定时器）与原生端（开关状态/关闭界面）
@@ -2542,7 +2866,6 @@ class _SettingsPageState extends State<SettingsPage>
             subtitle: const Text('歌词显示在状态栏时钟旁，由 Flyme 系统渲染'),
             value: _flymeStatusBarLyricEnabled,
             onChanged: (value) async {
-              AppHaptics.lightImpact(HapticCategory.control);
               setState(() => _flymeStatusBarLyricEnabled = value);
               await _settingsRepository.setFlymeStatusBarLyricEnabled(value);
               // 启停歌词定时器，并把开关与当前行同步到原生
@@ -2571,7 +2894,6 @@ class _SettingsPageState extends State<SettingsPage>
               ),
               value: CarWithService.instance.lyricEnabled,
               onChanged: (value) async {
-                AppHaptics.lightImpact(HapticCategory.control);
                 // 顺序讲究：先把开关值灌进服务（连接态采样、整首歌词发布等
                 // 都按它走），再让歌词服务生效。反过来会让启用瞬间先推旧格式，
                 // 同 _applyLyricPushProtocol 里「先同步 ColorOS 模式再启用推送」。
@@ -2649,7 +2971,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('隐藏「作者 - 歌名」首行与作词/作曲等制作名单、版权声明行，只显示纯歌词'),
           value: _hideLyricCredits,
           onChanged: (v) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _hideLyricCredits = v);
             LyricPreferences.instance.setHideLyricCredits(v);
           },
@@ -2861,7 +3182,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('任何界面常驻播放器面板，不再显示 MiniPlayer'),
           value: carMode.enabled,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             context.read<CarModeProvider>().setEnabled(value);
           },
         ),
@@ -2873,7 +3193,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('匹配竖屏或方屏车机等车载屏幕时自动启用车机模式'),
           value: carMode.autoScreenEnabled,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             context.read<CarModeProvider>().setAutoScreenEnabled(value);
           },
         ),
@@ -2886,7 +3205,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('收到车机下电信号时暂停播放；部分车机支持，默认关闭'),
           value: carMode.powerOffPauseEnabled,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             context.read<CarModeProvider>().setPowerOffPauseEnabled(value);
           },
         ),
@@ -3212,7 +3530,6 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('OLED 纯黑深色'),
           value: themeProvider.useOledBlack,
           onChanged: (v) {
-            AppHaptics.lightImpact(HapticCategory.control);
             themeProvider.setUseOledBlack(v);
           },
         ),
@@ -3224,7 +3541,6 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('使用系统主题色'),
           value: _useDynamicColor,
           onChanged: (v) {
-            AppHaptics.lightImpact(HapticCategory.control);
             // 与「封面动态取色」互斥：开启本项时界面同步关掉另一项。
             setState(() {
               _useDynamicColor = v;
@@ -3238,7 +3554,6 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('封面动态取色'),
           value: _useCoverSeedColor,
           onChanged: (v) {
-            AppHaptics.lightImpact(HapticCategory.control);
             // 与「使用系统主题色」互斥：开启本项时界面同步关掉另一项。
             setState(() {
               _useCoverSeedColor = v;
@@ -3282,18 +3597,85 @@ class _SettingsPageState extends State<SettingsPage>
             onTap: () => _showSeedColorPicker(themeProvider),
           ),
         ),
+        // 「配色风格」：MD3E ColorSpec 的色彩生成算法档位，只改算法、不影响取色来源。
+        // 控件沿用「主题模式」那一排的 M3EToggleButtonGroup（同款互斥单选择貌）。
+        // 默认「标准」= tonalSpot，与改造前观感逐值一致；其余档位 opt-in。
+        // 4 档超过窄屏一行宽度时由组件自身 overflow:scroll 兜底，不撑破布局。
+        // 该控件不是 ListTile（标题在按钮 label 里），索引生成器看不到标题，
+        // 故用 search-item 手写声明一条，否则设置搜索里搜不到它。
+        // search-item: 配色风格 | 配色风格 配色 色彩 主题色 变体 expressive 饱和 表现力 取色
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            AppSpacing.xs,
+            AppSpacing.lg,
+            0,
+          ),
+          child: M3EToggleButtonGroup(
+            actions: const [
+              M3EToggleButtonGroupAction(
+                label: Text('标准'),
+                icon: Icon(Icons.palette),
+              ),
+              M3EToggleButtonGroupAction(
+                label: Text('表现力'),
+                icon: Icon(Icons.auto_awesome),
+              ),
+              M3EToggleButtonGroupAction(
+                label: Text('高饱和'),
+                icon: Icon(Icons.tune),
+              ),
+              M3EToggleButtonGroupAction(
+                label: Text('忠于取色'),
+                icon: Icon(Icons.colorize),
+              ),
+            ],
+            selectedIndex: switch (context
+                .watch<ThemeProvider>()
+                .colorSchemeVariant) {
+              DynamicSchemeVariant.tonalSpot => 0,
+              DynamicSchemeVariant.expressive => 1,
+              DynamicSchemeVariant.vibrant => 2,
+              DynamicSchemeVariant.fidelity => 3,
+              // 未列入可选档的变体（monochrome/neutral/content/rainbow/fruitSalad）
+              // 在设置页无对应按钮：置 null 即整排都不选中，切到合法档再显示。
+              _ => null,
+            },
+            onSelectedIndexChanged: (index) {
+              if (index == null) return;
+              AppHaptics.lightImpact(HapticCategory.control);
+              themeProvider.setColorSchemeVariant(
+                AppTheme.selectableSchemeVariants[index],
+              );
+            },
+          ),
+        ),
+        // 说明文字：与「主题色」的取色来源正交，讲清它只改算法不改颜色来源。
+        Padding(
+          padding: const EdgeInsets.only(
+            top: AppSpacing.xs,
+            bottom: AppSpacing.xs,
+            left: AppSpacing.lg,
+            right: AppSpacing.lg,
+          ),
+          child: Text(
+            '配色风格：只影响色彩生成算法，上面选的取色来源不变',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
         // 液态玻璃外观：Android 手机版与 Windows 桌面版显示（TV 不出现）。
         // search: 液态玻璃 玻璃 UI 液态 玻璃 悬浮底栏 悬浮播放器 liquid glass prism
         if (kLiquidGlassSupported) ...[
-          _buildGroupLabel('液态玻璃', colorScheme),
+          _buildGroupLabel('玻璃效果', colorScheme),
           ValueListenableBuilder<bool>(
             valueListenable: kLiquidGlassEnabled,
             builder: (context, enabled, _) => AppSwitchTile(
-              title: const Text('液态玻璃 UI'),
+              title: const Text('液态玻璃 UI（Beta）'),
               subtitle: const Text('悬浮玻璃底栏 + 悬浮播放器 + 玻璃按钮'),
               value: enabled,
               onChanged: (value) async {
-                AppHaptics.lightImpact(HapticCategory.control);
                 await applyLiquidGlassEnabled(value, _settingsRepository);
               },
             ),
@@ -3799,7 +4181,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('M3E 排版：提升标题与正文字重，突出层级'),
           value: themeProvider.emphasizedTypographyEnabled,
           onChanged: (v) {
-            AppHaptics.lightImpact(HapticCategory.control);
             context.read<ThemeProvider>().setEmphasizedTypographyEnabled(v);
           },
         ),
@@ -3871,7 +4252,6 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('二级页面隐藏菜单底栏'),
           value: _hideNavBarOnSecondary,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _hideNavBarOnSecondary = value);
             _settingsRepository.setHideNavBarOnSecondaryPages(value);
             // 立即生效：主布局订阅该判定源重算底栏显隐。
@@ -3888,7 +4268,6 @@ class _SettingsPageState extends State<SettingsPage>
             subtitle: const Text('向上滑动时导航栏跟随手指收起，向下滑动时展开'),
             value: scrollCollapseEnabled,
             onChanged: (value) {
-              AppHaptics.lightImpact(HapticCategory.control);
               // 立即生效：主布局订阅该判定源，重建 ResponsiveScaffold。
               kNavBarScrollCollapseEnabled.value = value;
               _settingsRepository.setNavBarScrollCollapseEnabled(value);
@@ -3896,7 +4275,7 @@ class _SettingsPageState extends State<SettingsPage>
           ),
         ),
         // ⑤ 桌面布局：侧栏外壳总开关（默认关，开启后横竖屏皆用）
-        _buildGroupLabel('桌面布局', colorScheme),
+        _buildGroupLabel('布局与外壳', colorScheme),
         // search: 桌面布局 侧栏 大屏 平板 横屏 双栏 工具栏 desktop
         // value 直读全局判定源 kDesktopModeEnabled（唯一真值），用
         // ValueListenableBuilder 订阅 —— 与下方「悬浮播放器」同一模式。
@@ -3910,7 +4289,6 @@ class _SettingsPageState extends State<SettingsPage>
             title: const Text('桌面布局'),
             value: desktopEnabled,
             onChanged: (value) {
-              AppHaptics.lightImpact(HapticCategory.control);
               // 立即切换外壳：驱动全局判定源，触发主布局重建。
               kDesktopModeEnabled.value = value;
               _settingsRepository.setDesktopModeEnabled(value);
@@ -3968,7 +4346,6 @@ class _SettingsPageState extends State<SettingsPage>
                       onChanged: (kTvBuild || glassEnabled)
                           ? null
                           : (value) {
-                              AppHaptics.lightImpact(HapticCategory.control);
                               _settingsRepository.setSecondaryPlayerEnabled(
                                 value,
                               );
@@ -3988,7 +4365,6 @@ class _SettingsPageState extends State<SettingsPage>
                       value: glassEnabled || _secondaryPlayerOnPrimary,
                       onChanged: (secondaryEnabled && !glassEnabled)
                           ? (value) {
-                              AppHaptics.lightImpact(HapticCategory.control);
                               setState(() => _secondaryPlayerOnPrimary = value);
                               _settingsRepository.setSecondaryPlayerOnPrimary(
                                 value,
@@ -4007,7 +4383,6 @@ class _SettingsPageState extends State<SettingsPage>
                 value: _secondaryPlayerProgress,
                 onChanged: secondaryEnabled
                     ? (value) {
-                        AppHaptics.lightImpact(HapticCategory.control);
                         setState(() => _secondaryPlayerProgress = value);
                         _settingsRepository.setSecondaryPlayerProgress(value);
                         kSecondaryPlayerProgressEnabled.value = value;
@@ -4072,7 +4447,7 @@ class _SettingsPageState extends State<SettingsPage>
         //桌面端（Windows/macOS/Linux）没有 Android 的系统返回手势导航，
         // 该开关永远不生效，整块隐藏而不是显示"仅 Android 支持"的死开关。
         if (supportsPredictiveGesture) ...[
-          _buildGroupLabel('预测性返回手势', colorScheme),
+          // 单行分组去掉标题（U2）：开关自身已表达语义
           // search: 预测性返回 预测返回 返回手势 手势导航 系统返回 返回预览 predictive back 互斥
           AppSwitchTile(
             title: const Text('预测性返回手势'),
@@ -4084,7 +4459,7 @@ class _SettingsPageState extends State<SettingsPage>
           ),
         ],
         // ⑧ 封面连贯过渡：列表卡片封面飞进详情页头（共享元素，歌单/专辑共用）
-        _buildGroupLabel('封面连贯过渡', colorScheme),
+        // 单行分组去掉标题（U2）：开关自身已表达语义
         // search: 封面过渡 连贯过渡 共享元素 封面动画 卡片放大 歌单详情封面 专辑封面 大封面 hero flight 互斥
         AppSwitchTile(
           title: const Text('封面连贯过渡'),
@@ -4130,7 +4505,6 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('启用自定义背景图片'),
           value: _useBackgroundImage,
           onChanged: (v) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _useBackgroundImage = v);
             // ignore: discarded_futures
             themeProvider.setUseBackgroundImage(v);
@@ -4302,7 +4676,6 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('按背景图莫奈取色'),
           value: _useBackgroundMonet,
           onChanged: (v) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _useBackgroundMonet = v);
             // ignore: discarded_futures
             themeProvider.setUseBackgroundMonet(v);
@@ -4317,7 +4690,6 @@ class _SettingsPageState extends State<SettingsPage>
           value: _useTextShadow,
           onChanged: _useBackgroundImage
               ? (v) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _useTextShadow = v);
                   // ignore: discarded_futures
                   themeProvider.setUseTextShadow(v);
@@ -4465,7 +4837,6 @@ class _SettingsPageState extends State<SettingsPage>
             subtitle: const Text('关闭使用 MD3Music 播放页，开启使用 Apple Music 播放页'),
             value: _useAmStylePlayer,
             onChanged: (v) {
-              AppHaptics.lightImpact(HapticCategory.control);
               setState(() => _useAmStylePlayer = v);
               context.read<ThemeProvider>().setUseAmStylePlayer(v);
             },
@@ -4529,21 +4900,8 @@ class _SettingsPageState extends State<SettingsPage>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Gap(AppSpacing.sm),
-        // 演示卡置顶：5 个开关分别作用于不同朝向（控制面板独立页只影响宽屏、
-        // 胶囊收缩只影响竖屏、对称分栏只影响宽屏分栏比例），文字描述说不清
-        // 「哪一项在哪个朝向下长什么样」。演示卡给竖屏/宽屏两个框，各自按当前开关渲染；
-        // setState 带动本子页重建，预览随之刷新。
-        PlayerChromePreview(
-          landscapeDetachedControls: _landscapeDetachedControls,
-          symmetricWidePane: _symmetricWidePane,
-          // 边距覆盖：关闭 = null（预览按自动口径示意）；开启 = 当前滑条值
-          widePaneMargin: _customWidePaneMargin ? _widePaneMargin : null,
-          // 忽略挖孔避让：仅自定义边距开启时有意义，与宽屏布局判据同口径
-          ignoreCutout: _customWidePaneMargin && _widePaneIgnoreCutout,
-          pillCollapse: _topBarPillCollapse,
-          topBarTabDots: _topBarTabDots,
-        ),
-        const Gap(AppSpacing.sm),
+        // 模拟预览卡已移除：改由顶栏「预览真实播放页」入口直达 FullPlayer，
+        // 看到的就是当前设置的真实渲染（模拟卡与真实必然有偏差，且是第二实现）。
         // 宽屏（横屏/平板）下把进度/传输控制移入独立「控制」页签，歌词/歌单占满整栏；
         // 默认关闭 = 控制带常驻右栏底部
         // search: 控制面板 独立页 控制页 横屏 平板 控制带
@@ -4552,7 +4910,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('宽屏下播放控制移入独立页签'),
           value: _landscapeDetachedControls,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _landscapeDetachedControls = value);
             _settingsRepository.setLandscapeDetachedControls(value);
             kLandscapeDetachedControlsEnabled.value = value;
@@ -4566,7 +4923,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('宽屏左右栏 1:1；关闭后左栏收窄为 4:6'),
           value: _symmetricWidePane,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _symmetricWidePane = value);
             _settingsRepository.setSymmetricWidePane(value);
             kSymmetricWidePaneEnabled.value = value;
@@ -4581,7 +4937,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('关闭时按屏宽自动适配；开启后用固定边距，0 为最小边距（挖孔机型仍保留挖孔避让），此时可再设置忽略挖孔避让'),
           value: _customWidePaneMargin,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() {
               _customWidePaneMargin = value;
               // 开关关闭时若数值正处编辑态，顺带退出编辑（滑条块随之移除，
@@ -4756,7 +5111,6 @@ class _SettingsPageState extends State<SettingsPage>
             ),
             value: _widePaneIgnoreCutout,
             onChanged: (value) {
-              AppHaptics.lightImpact(HapticCategory.control);
               setState(() => _widePaneIgnoreCutout = value);
               _settingsRepository.setWidePaneIgnoreCutout(value);
               kWidePaneIgnoreCutoutEnabled.value = value;
@@ -4771,7 +5125,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('顶栏尾部的定时与一起听收进图标胶囊，点击展开（音质按邻居自行收放）'),
           value: _topBarPillCollapse,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _topBarPillCollapse = value);
             _settingsRepository.setTopBarPillCollapse(value);
             // 全局标志即时同步：播放器顶栏订阅它，改完回到播放页就是新形态
@@ -4787,7 +5140,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('页签条默认用图标（竖屏在底部、横屏在右栏底部）；开启后改用圆点，竖屏移到顶栏中央'),
           value: _topBarTabDots,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _topBarTabDots = value);
             _settingsRepository.setTopBarTabDots(value);
             // 全局标志即时同步：播放器顶栏与底部控制列各自订阅它
@@ -4803,7 +5155,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('宽屏播放页右栏内容左右边缘淡出，避免贴边硬裁切'),
           value: _amLandscapeEdgeFade,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _amLandscapeEdgeFade = value);
             _settingsRepository.setAmLandscapeEdgeFade(value);
           },
@@ -4818,23 +5169,12 @@ class _SettingsPageState extends State<SettingsPage>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Gap(AppSpacing.sm),
-        // 演示卡置顶：封面阴影强度与 3D 视差幅度都是「不看画面等于没讲」的
-        // 滑块。投影直接复用播放页的 PlayerCoverShadow.decoration，口径一致；
-        // 3D 用自动来回的模拟倾角（不订真陀螺仪：设置页里没人一直晃手机）。
-        CoverDynamicPreview(
-          shadowStrength: _coverShadowStrength,
-          depthEnabled: _depthCoverEnabled,
-          depthStrength: _depthCoverStrength,
-          neuralInpaint: _depthCoverNeuralInpaint,
-          lyricDoubleTapToJump: _lyricDoubleTapToJump,
-        ),
-        const Gap(AppSpacing.sm),
+        // 模拟预览卡已移除：封面阴影/3D 视差请用顶栏「预览真实播放页」查看。
         // search: 双击 跳转
         AppSwitchTile(
           title: const Text('歌词双击跳转'),
           value: _lyricDoubleTapToJump,
           onChanged: (v) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _lyricDoubleTapToJump = v);
             context.read<ThemeProvider>().setLyricDoubleTapToJump(v);
           },
@@ -4846,7 +5186,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('全屏播放器封面播放专辑动态封面短视频'),
           value: _dynamicAlbumCover,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _dynamicAlbumCover = value);
             _settingsRepository.setDynamicAlbumCover(value);
           },
@@ -4861,7 +5200,6 @@ class _SettingsPageState extends State<SettingsPage>
           // 参数，故用 null onChanged 实现等价禁用外观与交互）
           onChanged: _dynamicAlbumCover
               ? (value) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _dynamicAlbumCoverOnMobile = value);
                   _settingsRepository.setDynamicAlbumCoverOnMobile(value);
                 }
@@ -4914,7 +5252,6 @@ class _SettingsPageState extends State<SettingsPage>
             title: const Text('3D 封面'),
             value: _depthCoverEnabled,
             onChanged: (value) async {
-              AppHaptics.lightImpact(HapticCategory.control);
               setState(() => _depthCoverEnabled = value);
               await _settingsRepository.setDepthCoverEnabled(value);
               DepthCoverService.enabledSignal.value = value;
@@ -4962,7 +5299,6 @@ class _SettingsPageState extends State<SettingsPage>
               subtitle: const Text('神经网络细化背景填充质量，关闭后用快速算法'),
               value: _depthCoverNeuralInpaint,
               onChanged: (value) async {
-                AppHaptics.lightImpact(HapticCategory.control);
                 setState(() => _depthCoverNeuralInpaint = value);
                 await _settingsRepository.setDepthCoverNeuralInpaint(value);
                 // 关闭→开启切换后，清缓存让新封面用神经修补重新生成
@@ -4994,19 +5330,13 @@ class _SettingsPageState extends State<SettingsPage>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Gap(AppSpacing.sm),
-        // 演示卡置顶：这一页 7 个开关全是纯视觉选项，不看画面无法理解
-        // 「辉光」「模糊」「平衡换行」具体指什么。控件在下方实时驱动上方画面。
-        // 真值源与播放页同一份（LyricPreferences / Md3LyricPreferences），
-        // 不另存状态，故不会出现「演示一套、播放页另一套」。
-        LyricEffectPreview(isAmStyle: _useAmStylePlayer),
-        const Gap(AppSpacing.sm),
+        // 模拟预览卡已移除：辉光/模糊/平衡换行请用顶栏「预览真实播放页」查看。
         // search: 对唱 男女
         AppSwitchTile(
           title: const Text('男女对唱歌词优化'),
           value: _useDuetLayout,
           onChanged: _useAmStylePlayer
               ? (v) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _useDuetLayout = v);
                   LyricPreferences.instance.setUseDuetLayout(v);
                 }
@@ -5070,7 +5400,6 @@ class _SettingsPageState extends State<SettingsPage>
           value: _lyricDynamicColor,
           onChanged: _useAmStylePlayer
               ? (v) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _lyricDynamicColor = v);
                   LyricPreferences.instance.setUseDynamicLyricColor(v);
                 }
@@ -5148,7 +5477,6 @@ class _SettingsPageState extends State<SettingsPage>
           value: _lyricAboveLinesPlayedColor,
           onChanged: _useAmStylePlayer
               ? (v) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _lyricAboveLinesPlayedColor = v);
                   LyricPreferences.instance.setUseAboveLinesPlayedColor(v);
                 }
@@ -5162,7 +5490,6 @@ class _SettingsPageState extends State<SettingsPage>
           value: _useGaussianBlur,
           onChanged: _useAmStylePlayer
               ? (v) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _useGaussianBlur = v);
                   LyricPreferences.instance.setUseGaussianBlur(v);
                 }
@@ -5174,7 +5501,6 @@ class _SettingsPageState extends State<SettingsPage>
           value: _useGlowEffect,
           onChanged: _useAmStylePlayer
               ? (v) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _useGlowEffect = v);
                   LyricPreferences.instance.setUseGlowEffect(v);
                 }
@@ -5193,7 +5519,6 @@ class _SettingsPageState extends State<SettingsPage>
           value: _lyricGlowCharScale,
           onChanged: _useAmStylePlayer
               ? (v) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _lyricGlowCharScale = v);
                   LyricPreferences.instance.setUseGlowCharScale(v);
                 }
@@ -5209,7 +5534,6 @@ class _SettingsPageState extends State<SettingsPage>
           value: _lyricSoftEdge,
           onChanged: _useAmStylePlayer
               ? (v) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _lyricSoftEdge = v);
                   LyricPreferences.instance.setSoftEdgeAntiAlias(v);
                 }
@@ -5225,7 +5549,6 @@ class _SettingsPageState extends State<SettingsPage>
           value: _lyricLineBalanceAm,
           onChanged: _useAmStylePlayer
               ? (v) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _lyricLineBalanceAm = v);
                   LyricPreferences.instance.setLineBalance(v);
                 }
@@ -5239,7 +5562,6 @@ class _SettingsPageState extends State<SettingsPage>
           onChanged: _useAmStylePlayer
               ? null
               : (v) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _lyricLineBalanceMd3 = v);
                   Md3LyricPreferences.instance.setLineBalance(v);
                 },
@@ -5252,7 +5574,6 @@ class _SettingsPageState extends State<SettingsPage>
           value: _lyricEcoMode,
           onChanged: _useAmStylePlayer
               ? (v) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _lyricEcoMode = v);
                   LyricPreferences.instance.setEcoMode(v);
                 }
@@ -5268,28 +5589,11 @@ class _SettingsPageState extends State<SettingsPage>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Gap(AppSpacing.sm),
-        // 演示卡置顶：这一页 5 项叠加才是最终背景效果，分开看每一项都看不出
-        // 「遮罩浓一点文字还认不认得出」。演示卡把叠加结果一次演完。
-        // 真值源 = ThemeProvider 的四个字段 + 本页本地字段 _amPlayerBlur /
-        // _useFlowingBackground，不另存一份。
-        Builder(
-          builder: (context) {
-            final theme = context.watch<ThemeProvider>();
-            return PlayerBackgroundPreview(
-              photoEnabled: theme.useArtistPhotoBackground,
-              photoIntervalSeconds: theme.artistPhotoInterval,
-              photoMaskOpacity: theme.artistPhotoOpacity,
-              blurSigma: _amPlayerBlur,
-              flowingEnabled: _useFlowingBackground,
-            );
-          },
-        ),
-        const Gap(AppSpacing.sm),
+        // 模拟预览卡已移除：背景叠加效果请用顶栏「预览真实播放页」查看。
         // search: 写真 背景 轮播
         AppSwitchTile(
           title: const Text('歌手写真背景轮播'),
           onChanged: (v) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _useArtistPhotoBackground = v);
             context.read<ThemeProvider>().setUseArtistPhotoBackground(v);
           },
@@ -5335,37 +5639,21 @@ class _SettingsPageState extends State<SettingsPage>
             ),
           ),
         if (_useArtistPhotoBackground)
-          // search: 写真 透明度
-          ListTile(
-            title: const Text('写真背景透明度'),
-            // tv: TV 构建换 RemoteSlider（P-C）
-            subtitle: kTvBuild
-                ? RemoteSlider(
-                    value: _artistPhotoOpacity,
-                    min: 0.0,
-                    max: 0.95,
-                    divisions: 19,
-                    label: '${(_artistPhotoOpacity * 100).round()}%',
-                    onChanged: (v) {
-                      setState(() => _artistPhotoOpacity = v);
-                      context.read<ThemeProvider>().setArtistPhotoOpacity(v);
-                    },
-                  )
-                : M3ESlider(
-                    decoration: const M3ESliderDecoration(
-                      haptic: M3EHapticFeedback.medium,
-                    ),
-                    value: _artistPhotoOpacity,
-                    min: 0.0,
-                    max: 0.95,
-                    divisions: 19,
-                    label: '${(_artistPhotoOpacity * 100).round()}%',
-                    onChanged: (v) {
-                      setState(() => _artistPhotoOpacity = v);
-                      context.read<ThemeProvider>().setArtistPhotoOpacity(v);
-                    },
-                  ),
-            trailing: _statusText('${(_artistPhotoOpacity * 100).round()}%'),
+          // search-item: 写真背景透明度 | 写真 透明度 opacity
+          // 滑块定宽数值槽：原 trailing 自适应宽度导致 5%→100% 时滑轨右端左移。
+          SettingsSliderRow(
+            title: '写真背景透明度',
+            value: _artistPhotoOpacity,
+            min: 0.0,
+            max: 0.95,
+            divisions: 19,
+            label: '${(_artistPhotoOpacity * 100).round()}%',
+            slotWidth: kSliderValueSlotPercent,
+            icon: Icons.opacity_outlined,
+            onChanged: (v) {
+              setState(() => _artistPhotoOpacity = v);
+              context.read<ThemeProvider>().setArtistPhotoOpacity(v);
+            },
           ),
         // search: 流光 背景
         AppSwitchTile(
@@ -5374,7 +5662,6 @@ class _SettingsPageState extends State<SettingsPage>
           value: _useFlowingBackground,
           onChanged: _useAmStylePlayer
               ? (v) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() => _useFlowingBackground = v);
                   LyricPreferences.instance.setUseFlowingBackground(v);
                 }
@@ -5440,7 +5727,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('关闭后播放页进度条回到直线样式'),
           value: _seekBarWaveEnabled,
           onChanged: (value) {
-            HapticFeedback.lightImpact();
             setState(() => _seekBarWaveEnabled = value);
             _settingsRepository.setSeekBarWaveEnabled(value);
             // 立即生效：驱动 MD3 播放页的 Listenable.merge 重建
@@ -5466,7 +5752,6 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('音乐频谱环绕'),
           value: _spectrumEnabled,
           onChanged: (v) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _spectrumEnabled = v);
             _settingsRepository.setSpectrumEnabled(v);
           },
@@ -5560,41 +5845,21 @@ class _SettingsPageState extends State<SettingsPage>
           ),
         // 频谱柱数量滑块：仅开关开启时显示
         if (_spectrumEnabled && supportsMusicSpectrum)
-          // search: 频谱
-          ListTile(
-            title: const Text('频谱柱数量'),
-            // tv: TV 构建换 RemoteSlider（P-C）
-            subtitle: kTvBuild
-                ? RemoteSlider(
-                    value: _spectrumBandCount.toDouble(),
-                    min: 20,
-                    max: 80,
-                    label: '$_spectrumBandCount 根',
-                    onChanged: (v) {
-                      setState(() => _spectrumBandCount = v.round());
-                    },
-                    onChangeEnd: (v) {
-                      final count = v.round();
-                      _settingsRepository.setSpectrumBandCount(count);
-                      SpectrumService.instance.bandCount = count;
-                    },
-                  )
-                : M3ESlider(
-                    value: _spectrumBandCount.toDouble(),
-                    min: 20,
-                    max: 80,
-                    // 频谱柱数量不显示节点
-                    label: '$_spectrumBandCount 根',
-                    onChanged: (v) {
-                      setState(() => _spectrumBandCount = v.round());
-                    },
-                    onChangeEnd: (v) {
-                      final count = v.round();
-                      _settingsRepository.setSpectrumBandCount(count);
-                      SpectrumService.instance.bandCount = count;
-                    },
-                  ),
-            trailing: _statusText('$_spectrumBandCount 根'),
+          // search-item: 频谱柱数量 | 频谱 柱 数量 band count
+          SettingsSliderRow(
+            title: '频谱柱数量',
+            value: _spectrumBandCount.toDouble(),
+            min: 20,
+            max: 80,
+            label: '$_spectrumBandCount 根',
+            slotWidth: kSliderValueSlotSeconds,
+            icon: Icons.graphic_eq,
+            onChanged: (v) => setState(() => _spectrumBandCount = v.round()),
+            onChangeEnd: (v) {
+              final count = v.round();
+              _settingsRepository.setSpectrumBandCount(count);
+              SpectrumService.instance.bandCount = count;
+            },
           ),
         // 频谱动态取色：AM 播放器频谱颜色取封面主色（50% 白 + 50% 取色混合）
         if (_spectrumEnabled && supportsMusicSpectrum)
@@ -5617,7 +5882,6 @@ class _SettingsPageState extends State<SettingsPage>
             subtitle: const Text('PCM 无数据时改用系统采集；可能造成爆音，非必要勿开'),
             value: _spectrumVisualizerFallback,
             onChanged: (v) {
-              AppHaptics.lightImpact(HapticCategory.control);
               setState(() => _spectrumVisualizerFallback = v);
               _settingsRepository.setSpectrumVisualizerFallback(v);
             },
@@ -5626,154 +5890,62 @@ class _SettingsPageState extends State<SettingsPage>
         if (_spectrumEnabled && supportsMusicSpectrum)
           // style 0：柱状图透明度；style 1：曲线透明度
           if (_spectrumStyle == 0)
-            // search: 频谱 透明度
-            ListTile(
-              title: const Text('频谱柱状图透明度'),
-              // tv: TV 构建换 RemoteSlider（P-C）
-              subtitle: kTvBuild
-                  ? RemoteSlider(
-                      value: _spectrumBarOpacity,
-                      min: 0.1,
-                      max: 1.0,
-                      divisions: 9,
-                      label: '${(_spectrumBarOpacity * 100).round()}%',
-                      onChanged: (v) {
-                        setState(() => _spectrumBarOpacity = v);
-                      },
-                      onChangeEnd: (v) {
-                        _settingsRepository.setSpectrumBarOpacity(v);
-                      },
-                    )
-                  : M3ESlider(
-                      decoration: const M3ESliderDecoration(
-                        haptic: M3EHapticFeedback.medium,
-                      ),
-                      value: _spectrumBarOpacity,
-                      min: 0.1,
-                      max: 1.0,
-                      divisions: 9,
-                      label: '${(_spectrumBarOpacity * 100).round()}%',
-                      onChanged: (v) {
-                        setState(() => _spectrumBarOpacity = v);
-                      },
-                      onChangeEnd: (v) {
-                        _settingsRepository.setSpectrumBarOpacity(v);
-                      },
-                    ),
-              trailing: _statusText('${(_spectrumBarOpacity * 100).round()}%'),
+            // search-item: 频谱柱状图透明度 | 频谱 透明度 bar opacity
+            SettingsSliderRow(
+              title: '频谱柱状图透明度',
+              value: _spectrumBarOpacity,
+              min: 0.1,
+              max: 1.0,
+              divisions: 9,
+              label: '${(_spectrumBarOpacity * 100).round()}%',
+              slotWidth: kSliderValueSlotPercent,
+              icon: Icons.opacity_outlined,
+              onChanged: (v) => setState(() => _spectrumBarOpacity = v),
+              onChangeEnd: (v) =>
+                  _settingsRepository.setSpectrumBarOpacity(v),
             )
           else if (_spectrumStyle == 1)
-            // search: 频谱 透明度
-            ListTile(
-              title: const Text('频谱曲线透明度'),
-              // tv: TV 构建换 RemoteSlider（P-C）
-              subtitle: kTvBuild
-                  ? RemoteSlider(
-                      value: _spectrumCurveOpacity,
-                      min: 0.1,
-                      max: 1.0,
-                      divisions: 9,
-                      label: '${(_spectrumCurveOpacity * 100).round()}%',
-                      onChanged: (v) {
-                        setState(() => _spectrumCurveOpacity = v);
-                      },
-                      onChangeEnd: (v) {
-                        _settingsRepository.setSpectrumCurveOpacity(v);
-                      },
-                    )
-                  : M3ESlider(
-                      decoration: const M3ESliderDecoration(
-                        haptic: M3EHapticFeedback.medium,
-                      ),
-                      value: _spectrumCurveOpacity,
-                      min: 0.1,
-                      max: 1.0,
-                      divisions: 9,
-                      label: '${(_spectrumCurveOpacity * 100).round()}%',
-                      onChanged: (v) {
-                        setState(() => _spectrumCurveOpacity = v);
-                      },
-                      onChangeEnd: (v) {
-                        _settingsRepository.setSpectrumCurveOpacity(v);
-                      },
-                    ),
-              trailing: _statusText(
-                '${(_spectrumCurveOpacity * 100).round()}%',
-              ),
+            // search-item: 频谱曲线透明度 | 频谱 曲线 透明度 curve opacity
+            SettingsSliderRow(
+              title: '频谱曲线透明度',
+              value: _spectrumCurveOpacity,
+              min: 0.1,
+              max: 1.0,
+              divisions: 9,
+              label: '${(_spectrumCurveOpacity * 100).round()}%',
+              slotWidth: kSliderValueSlotPercent,
+              icon: Icons.opacity_outlined,
+              onChanged: (v) => setState(() => _spectrumCurveOpacity = v),
+              onChangeEnd: (v) =>
+                  _settingsRepository.setSpectrumCurveOpacity(v),
             ),
         // 背景层参数：仅 style=2 时显示
         if (_spectrumEnabled && _spectrumStyle == 2 && supportsMusicSpectrum) ...[
-          // search: 频谱 透明度
-          ListTile(
-            title: const Text('频谱背景透明度'),
-            // tv: TV 构建换 RemoteSlider（P-C）
-            subtitle: kTvBuild
-                ? RemoteSlider(
-                    value: _spectrumBgOpacity,
-                    min: 0.1,
-                    max: 0.8,
-                    divisions: 14,
-                    label: '${(_spectrumBgOpacity * 100).round()}%',
-                    onChanged: (v) {
-                      setState(() => _spectrumBgOpacity = v);
-                    },
-                    onChangeEnd: (v) {
-                      _settingsRepository.setSpectrumBgOpacity(v);
-                    },
-                  )
-                : M3ESlider(
-                    decoration: const M3ESliderDecoration(
-                      haptic: M3EHapticFeedback.medium,
-                    ),
-                    value: _spectrumBgOpacity,
-                    min: 0.1,
-                    max: 0.8,
-                    divisions: 14,
-                    label: '${(_spectrumBgOpacity * 100).round()}%',
-                    onChanged: (v) {
-                      setState(() => _spectrumBgOpacity = v);
-                    },
-                    onChangeEnd: (v) {
-                      _settingsRepository.setSpectrumBgOpacity(v);
-                    },
-                  ),
-            trailing: _statusText('${(_spectrumBgOpacity * 100).round()}%'),
+          // search-item: 频谱背景透明度 | 频谱 背景 透明度 bg opacity
+          SettingsSliderRow(
+            title: '频谱背景透明度',
+            value: _spectrumBgOpacity,
+            min: 0.1,
+            max: 0.8,
+            divisions: 14,
+            label: '${(_spectrumBgOpacity * 100).round()}%',
+            slotWidth: kSliderValueSlotPercent,
+            icon: Icons.opacity_outlined,
+            onChanged: (v) => setState(() => _spectrumBgOpacity = v),
+            onChangeEnd: (v) => _settingsRepository.setSpectrumBgOpacity(v),
           ),
-          // search: 频谱 高度
-          ListTile(
-            title: const Text('频谱背景高度'),
-            // tv: TV 构建换 RemoteSlider（P-C）
-            subtitle: kTvBuild
-                ? RemoteSlider(
-                    value: _spectrumBgHeight,
-                    min: 0.2,
-                    max: 0.8,
-                    divisions: 12,
-                    label: '${(_spectrumBgHeight * 100).round()}%',
-                    onChanged: (v) {
-                      setState(() => _spectrumBgHeight = v);
-                    },
-                    onChangeEnd: (v) {
-                      _settingsRepository.setSpectrumBgHeight(v);
-                    },
-                  )
-                : M3ESlider(
-                    decoration: const M3ESliderDecoration(
-                      haptic: M3EHapticFeedback.medium,
-                    ),
-                    value: _spectrumBgHeight,
-                    min: 0.2,
-                    max: 0.8,
-                    divisions: 12,
-                    label: '${(_spectrumBgHeight * 100).round()}%',
-                    onChanged: (v) {
-                      setState(() => _spectrumBgHeight = v);
-                    },
-                    onChangeEnd: (v) {
-                      _settingsRepository.setSpectrumBgHeight(v);
-                    },
-                  ),
-            trailing: _statusText('${(_spectrumBgHeight * 100).round()}%'),
+          // search-item: 频谱背景高度 | 频谱 背景 高度 height
+          SettingsSliderRow(
+            title: '频谱背景高度',
+            value: _spectrumBgHeight,
+            min: 0.2,
+            max: 0.8,
+            divisions: 12,
+            label: '${(_spectrumBgHeight * 100).round()}%',
+            slotWidth: kSliderValueSlotPercent,
+            icon: Icons.height,
+            onChanged: (v) => setState(() => _spectrumBgHeight = v),
+            onChangeEnd: (v) => _settingsRepository.setSpectrumBgHeight(v),
           ),
         ],
       ],
@@ -6017,7 +6189,6 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('自动领取VIP'),
           value: _autoReceiveVip,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() {
               _autoReceiveVip = value;
             });
@@ -6043,7 +6214,6 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('音质降级提示'),
           value: _showQualityDowngradeToast,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _showQualityDowngradeToast = value);
             context.read<PlayerProvider>().setShowQualityDowngradeToast(value);
           },
@@ -6054,7 +6224,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('普通音频获取或解码失败后，尝试曲库 MV 音轨并从头播放，可能与原曲版本不同'),
           value: _mvAudioFallbackEnabled,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _mvAudioFallbackEnabled = value);
             context.read<PlayerProvider>().setMvAudioFallbackEnabled(value);
           },
@@ -6074,6 +6243,7 @@ class _SettingsPageState extends State<SettingsPage>
         // 桌面端 tryBind() 直接 return false —— 开关照样能开、能存盘，
         // 但没有任何音效被挂载，是"假成功"（详见 platform_capabilities）。
         if (supportsSystemAudioEffects) ...[
+          _buildGroupLabel('系统音效', colorScheme, first: true),
           ListenableBuilder(
             listenable: EqualizerService.instance,
             builder: (context, _) {
@@ -6113,16 +6283,17 @@ class _SettingsPageState extends State<SettingsPage>
           ),
           // search: 禁用系统音效 手机厂商 音效叠加 爆音 均衡器
           AppSwitchTile(
-            title: const Text('禁用App均衡器和音效'),
+                        title: const Text('禁用App均衡器和音效'),
             subtitle: const Text('避免与手机厂商音效叠加后播放音乐炸音；会停用本应用均衡器和音效库'),
             value: _disableSystemAudioEffects,
             onChanged: (value) {
-              AppHaptics.lightImpact(HapticCategory.control);
               setState(() => _disableSystemAudioEffects = value);
               EqualizerService.instance.setSystemEffectsDisabled(value);
             },
           ),
           // —— 蝰蛇/社区音效（浏览与下载 .irs 音效文件）——
+          if (supportsViperMaster)
+            _buildGroupLabel('蝰蛇音效', colorScheme),
           // search: 蝰蛇 音效 社区音效 sound model irs
           ListTile(
             enabled: !_disableSystemAudioEffects,
@@ -6146,11 +6317,10 @@ class _SettingsPageState extends State<SettingsPage>
           // search: 蝰蛇 母带 母带处理 限幅 削波 均衡 viper master
           if (supportsViperMaster)
             AppSwitchTile(
-              title: const Text('蝰蛇母带处理'),
+                            title: const Text('蝰蛇母带处理'),
               subtitle: const Text('10 段均衡 + 限幅的母带级处理链（Windows 为 4 段近似）；关闭时输出逐字节透传'),
               value: _viperMasterEnabled,
               onChanged: (value) {
-                AppHaptics.lightImpact(HapticCategory.control);
                 setState(() => _viperMasterEnabled = value);
                 _settingsRepository.setViperMasterEnabled(value);
                 ViperMasterService.instance.setEnabled(value);
@@ -6159,11 +6329,10 @@ class _SettingsPageState extends State<SettingsPage>
           // search: 蝰蛇母带 音源 母带音质 viper tape VPT
           if (supportsViperMaster)
             AppSwitchTile(
-              title: const Text('蝰蛇母带音源'),
+                            title: const Text('蝰蛇母带音源'),
               subtitle: const Text('实验功能 · 开启后音质选择出现「蝰蛇母带」档，需要 VIP'),
               value: _viperTapeQualityEnabled,
               onChanged: (value) {
-                AppHaptics.lightImpact(HapticCategory.control);
                 setState(() => _viperTapeQualityEnabled = value);
                 _settingsRepository.setViperTapeQualityEnabled(value);
               },
@@ -6171,11 +6340,11 @@ class _SettingsPageState extends State<SettingsPage>
           // —— 音量均衡（响度归一）——
           // search: 音量均衡 响度归一 响度 均衡 参考响度 LUFS 安静歌 放大 峰值
           if (supportsLoudnessNormalization) ...[
+            _buildGroupLabel('音量均衡', colorScheme),
             AppSwitchTile(
-              title: const Text('音量均衡'),
+                            title: const Text('音量均衡'),
               value: _volumeNormalizationEnabled,
               onChanged: (value) {
-                AppHaptics.lightImpact(HapticCategory.control);
                 setState(() => _volumeNormalizationEnabled = value);
                 _settingsRepository.setVolumeNormalizationEnabled(value);
                 // 开关变化即时对当前曲目重算并应用增益
@@ -6183,60 +6352,27 @@ class _SettingsPageState extends State<SettingsPage>
               },
             ),
             // 参考响度只在均衡开启时才有意义
-            // search-item: 参考响度 LUFS | 音量均衡 参考响度 响度 归一 均衡
+            // search-item: 参考响度 | 音量均衡 参考响度 响度 归一 均衡
+            // search-item: 参考响度 LUFS | 音量均衡 参考响度 LUFS 响度 归一
             if (_volumeNormalizationEnabled)
-              ListTile(
-                title: const Text('参考响度'),
-                // tv: TV 构建换 RemoteSlider（P-C）
-                subtitle: kTvBuild
-                    ? RemoteSlider(
-                        value: _volumeNormalizationLufs,
-                        min: -20,
-                        max: -8,
-                        divisions: 12,
-                        label: '${_volumeNormalizationLufs.round()} LUFS',
-                        onChanged: (v) {
-                          setState(
-                            () => _volumeNormalizationLufs = v.roundToDouble(),
-                          );
-                        },
-                        onChangeEnd: (v) {
-                          final lufs = v.roundToDouble();
-                          setState(() => _volumeNormalizationLufs = lufs);
-                          _settingsRepository
-                              .setVolumeNormalizationReferenceLufs(lufs);
-                          AudioService().setVolumeNormalization(
-                            referenceLufs: lufs,
-                          );
-                        },
-                      )
-                    : M3ESlider(
-                        decoration: const M3ESliderDecoration(
-                          haptic: M3EHapticFeedback.medium,
-                        ),
-                        value: _volumeNormalizationLufs,
-                        min: -20,
-                        max: -8,
-                        divisions: 12,
-                        label: '${_volumeNormalizationLufs.round()} LUFS',
-                        onChanged: (v) {
-                          setState(
-                            () => _volumeNormalizationLufs = v.roundToDouble(),
-                          );
-                        },
-                        onChangeEnd: (v) {
-                          final lufs = v.roundToDouble();
-                          setState(() => _volumeNormalizationLufs = lufs);
-                          _settingsRepository
-                              .setVolumeNormalizationReferenceLufs(lufs);
-                          AudioService().setVolumeNormalization(
-                            referenceLufs: lufs,
-                          );
-                        },
-                      ),
-                trailing: _statusText(
-                  '${_volumeNormalizationLufs.round()} LUFS',
+              SettingsSliderRow(
+                title: '参考响度',
+                value: _volumeNormalizationLufs,
+                min: -20,
+                max: -8,
+                divisions: 12,
+                label: '${_volumeNormalizationLufs.round()} LUFS',
+                slotWidth: kSliderValueSlotLufs,
+                icon: Icons.volume_up,
+                onChanged: (v) => setState(
+                  () => _volumeNormalizationLufs = v.roundToDouble(),
                 ),
+                onChangeEnd: (v) {
+                  final lufs = v.roundToDouble();
+                  setState(() => _volumeNormalizationLufs = lufs);
+                  _settingsRepository.setVolumeNormalizationReferenceLufs(lufs);
+                  AudioService().setVolumeNormalization(referenceLufs: lufs);
+                },
               ),
           ],
         ],
@@ -6256,7 +6392,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('冷启动恢复上次播放的歌曲与进度；关闭后不再记忆'),
           value: _restoreMemoryEnabled,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _restoreMemoryEnabled = value);
             context.read<PlayerProvider>().setRestoreMemoryEnabled(value);
           },
@@ -6274,7 +6409,6 @@ class _SettingsPageState extends State<SettingsPage>
             ),
             value: _swipeExitOnTaskRemoved,
             onChanged: (value) async {
-              AppHaptics.lightImpact(HapticCategory.control);
               setState(() => _swipeExitOnTaskRemoved = value);
               await _settingsRepository.setSwipeExitOnTaskRemoved(value);
               await AudioOffloadService.instance.setSwipeExitEnabled(value);
@@ -6334,7 +6468,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('打开应用后自动开始播放音乐；默认关闭'),
           value: _startupAutoPlayEnabled,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _startupAutoPlayEnabled = value);
             _settingsRepository.setStartupAutoPlayEnabled(value);
           },
@@ -6387,7 +6520,6 @@ class _SettingsPageState extends State<SettingsPage>
             subtitle: const Text('开始播放后自动进入完整播放页'),
             value: _startupAutoPlayOpenPage,
             onChanged: (value) {
-              AppHaptics.lightImpact(HapticCategory.control);
               setState(() => _startupAutoPlayOpenPage = value);
               _settingsRepository.setStartupAutoPlayOpenPage(value);
             },
@@ -6398,7 +6530,6 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('暂停淡入淡出'),
           value: _pauseFadeEnabled,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() {
               _pauseFadeEnabled = value;
             });
@@ -6411,7 +6542,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('默认关闭；开启后可能导致其他播放功能异常。'),
           value: _crossfadeEnabled,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() {
               _crossfadeEnabled = value;
             });
@@ -6424,50 +6554,24 @@ class _SettingsPageState extends State<SettingsPage>
         // 时长只在开关打开时才有意义，关闭时隐藏
         if (_crossfadeEnabled)
           // search-item: 淡出时长 | 交叉淡化时长 淡化 时长 秒数 crossfade 叠加
-          ListTile(
-            title: const Text('淡出时长'),
-            // tv: TV 构建换 RemoteSlider（P-C）
-            subtitle: kTvBuild
-                ? RemoteSlider(
-                    value: _crossfadeSeconds.toDouble(),
-                    min: SettingsRepository.kCrossfadeMinSeconds.toDouble(),
-                    max: SettingsRepository.kCrossfadeMaxSeconds.toDouble(),
-                    divisions:
-                        SettingsRepository.kCrossfadeMaxSeconds -
-                        SettingsRepository.kCrossfadeMinSeconds,
-                    label: '$_crossfadeSeconds 秒',
-                    onChanged: (v) {
-                      setState(() => _crossfadeSeconds = v.round());
-                    },
-                    onChangeEnd: (v) {
-                      final seconds = v.round();
-                      setState(() => _crossfadeSeconds = seconds);
-                      _settingsRepository.setCrossfadeSeconds(seconds);
-                      context.read<PlayerProvider>().refreshCrossfadeSettings();
-                    },
-                  )
-                : M3ESlider(
-                    decoration: const M3ESliderDecoration(
-                      haptic: M3EHapticFeedback.medium,
-                    ),
-                    value: _crossfadeSeconds.toDouble(),
-                    min: SettingsRepository.kCrossfadeMinSeconds.toDouble(),
-                    max: SettingsRepository.kCrossfadeMaxSeconds.toDouble(),
-                    divisions:
-                        SettingsRepository.kCrossfadeMaxSeconds -
-                        SettingsRepository.kCrossfadeMinSeconds,
-                    label: '$_crossfadeSeconds 秒',
-                    onChanged: (v) {
-                      setState(() => _crossfadeSeconds = v.round());
-                    },
-                    onChangeEnd: (v) {
-                      final seconds = v.round();
-                      setState(() => _crossfadeSeconds = seconds);
-                      _settingsRepository.setCrossfadeSeconds(seconds);
-                      context.read<PlayerProvider>().refreshCrossfadeSettings();
-                    },
-                  ),
-            trailing: _statusText('$_crossfadeSeconds 秒'),
+          SettingsSliderRow(
+            title: '淡出时长',
+            value: _crossfadeSeconds.toDouble(),
+            min: SettingsRepository.kCrossfadeMinSeconds.toDouble(),
+            max: SettingsRepository.kCrossfadeMaxSeconds.toDouble(),
+            divisions:
+                SettingsRepository.kCrossfadeMaxSeconds -
+                SettingsRepository.kCrossfadeMinSeconds,
+            label: '$_crossfadeSeconds 秒',
+            slotWidth: kSliderValueSlotSeconds,
+            icon: Icons.timelapse,
+            onChanged: (v) => setState(() => _crossfadeSeconds = v.round()),
+            onChangeEnd: (v) {
+              final seconds = v.round();
+              setState(() => _crossfadeSeconds = seconds);
+              _settingsRepository.setCrossfadeSeconds(seconds);
+              context.read<PlayerProvider>().refreshCrossfadeSettings();
+            },
           ),
         // search: 自动混音 AutoMix 无缝过渡 对拍 节拍 变速 混音 DJ
         if (_crossfadeEnabled)
@@ -6476,7 +6580,6 @@ class _SettingsPageState extends State<SettingsPage>
             subtitle: const Text('按节拍对齐过渡点、按节奏自适应时长，BPM 接近时自动对拍'),
             value: _automixEnabled,
             onChanged: (value) {
-              AppHaptics.lightImpact(HapticCategory.control);
               setState(() {
                 _automixEnabled = value;
               });
@@ -6493,7 +6596,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('连播与列表起播时自动跳过标题含 Live/现场 的歌曲'),
           value: _skipLiveEnabled,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() {
               _skipLiveEnabled = value;
             });
@@ -6507,7 +6609,6 @@ class _SettingsPageState extends State<SettingsPage>
           title: const Text('允许与其他应用同时播放音频'),
           value: _ignoreAudioFocus,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() {
               _ignoreAudioFocus = value;
             });
@@ -6584,7 +6685,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('云端播放历史、听歌排行与听歌时长/等级'),
           value: _uploadListeningDuration,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() {
               _uploadListeningDuration = value;
             });
@@ -6604,7 +6704,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('本地统计听歌排行；按 Last.fm 口径：净播放过半或满 4 分钟记一次'),
           value: _listenStatsRecordingEnabled,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() {
               _listenStatsRecordingEnabled = value;
             });
@@ -6633,7 +6732,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('默认关闭；开启后播放页显示伴唱按钮（纯伴奏，原曲静音）'),
           value: _accompanyFeatureEnabled,
           onChanged: (value) async {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _accompanyFeatureEnabled = value);
             // 先取 provider：await 之后再用 context 会触发
             // use_build_context_synchronously。
@@ -6716,12 +6814,12 @@ class _SettingsPageState extends State<SettingsPage>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Gap(AppSpacing.sm),
+        _buildGroupLabel('屏幕显示', colorScheme, first: true),
         // search: zen 沉浸 长按封面 沉浸模式
         AppSwitchTile(
-          title: const Text('长按封面进入 Zen 模式'),
+                    title: const Text('长按封面进入 Zen 模式'),
           value: _zenCoverLongPress,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _zenCoverLongPress = value);
             _settingsRepository.setZenCoverLongPress(value);
           },
@@ -6729,10 +6827,9 @@ class _SettingsPageState extends State<SettingsPage>
         // 横屏进播放器自动隐藏状态栏/导航栏；关闭后横屏保持系统栏可见
         // search: 横屏 沉浸 状态栏 导航栏 隐藏 全屏播放器
         AppSwitchTile(
-          title: const Text('横屏隐藏状态栏'),
+                    title: const Text('横屏隐藏状态栏'),
           value: _landscapeImmersiveEnabled,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _landscapeImmersiveEnabled = value);
             _settingsRepository.setLandscapeImmersiveEnabled(value);
             // 全局标志即时同步：再次进入播放器或旋转屏幕即按新值应用系统栏
@@ -6741,7 +6838,7 @@ class _SettingsPageState extends State<SettingsPage>
         ),
         // search: 屏幕常亮 常亮 息屏
         AppSwitchTile(
-          title: const Text('播放时保持屏幕常亮'),
+                    title: const Text('播放时保持屏幕常亮'),
           subtitle: Platform.isWindows
               ? const Text('当前 Windows 版本尚未支持此原生选项')
               : null,
@@ -6749,7 +6846,6 @@ class _SettingsPageState extends State<SettingsPage>
           onChanged: Platform.isWindows
               ? null
               : (value) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   setState(() {
                     _keepScreenOn = value;
                   });
@@ -6757,6 +6853,7 @@ class _SettingsPageState extends State<SettingsPage>
                   WakelockService.instance.setSettingEnabled(value);
                 },
         ),
+        _buildGroupLabel('视频与弹幕', colorScheme),
         // MV 画中画：按 Home 自动进入（手动按钮始终可用）
         FutureBuilder<bool>(
           future: SettingsRepository().getAutoPipEnabled(),
@@ -6776,7 +6873,6 @@ class _SettingsPageState extends State<SettingsPage>
               onChanged: Platform.isWindows
                   ? null
                   : (v) async {
-                      AppHaptics.lightImpact(HapticCategory.control);
                       await SettingsRepository().setAutoPipEnabled(v);
                       setState(() {});
                     },
@@ -6791,7 +6887,6 @@ class _SettingsPageState extends State<SettingsPage>
           subtitle: const Text('在 MV 播放页叠加弹幕'),
           value: _mvDanmakuEnabled,
           onChanged: (v) async {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _mvDanmakuEnabled = v);
             await _settingsRepository.setMvDanmakuEnabled(v);
           },
@@ -6800,35 +6895,18 @@ class _SettingsPageState extends State<SettingsPage>
         // v53：从歌曲弹幕组后面挪到 MV 开关紧后——MV 的开关与设置连续，
         // 不被歌曲弹幕组隔开（用户反馈的分组调整）。
         if (_mvDanmakuEnabled)
-          // search: 弹幕透明度 弹幕 浓度
-          ListTile(
-            leading: Icon(Icons.opacity_outlined, color: colorScheme.primary),
-            title: const Text('弹幕透明度'),
-            // tv: TV 构建换 RemoteSlider（P-C）
-            subtitle: kTvBuild
-                ? RemoteSlider(
-                    value: _mvDanmakuOpacity,
-                    min: 0.1,
-                    max: 1.0,
-                    divisions: 9,
-                    label: '${(_mvDanmakuOpacity * 100).round()}%',
-                    onChanged: (v) => setState(() => _mvDanmakuOpacity = v),
-                    onChangeEnd: (v) => _settingsRepository.setMvDanmakuOpacity(v),
-                  )
-                : M3ESlider(
-                    decoration: const M3ESliderDecoration(
-                      haptic: M3EHapticFeedback.medium,
-                    ),
-                    value: _mvDanmakuOpacity,
-                    min: 0.1,
-                    max: 1.0,
-                    divisions: 9,
-                    label: '${(_mvDanmakuOpacity * 100).round()}%',
-                    // 拖动只改本地状态；松手才落盘，避免拖动过程中反复写 SharedPreferences
-                    onChanged: (v) => setState(() => _mvDanmakuOpacity = v),
-                    onChangeEnd: (v) => _settingsRepository.setMvDanmakuOpacity(v),
-                  ),
-            trailing: _statusText('${(_mvDanmakuOpacity * 100).round()}%'),
+          // search-item: 弹幕透明度 | 弹幕 浓度
+          SettingsSliderRow(
+            title: '弹幕透明度',
+            value: _mvDanmakuOpacity,
+            min: 0.1,
+            max: 1.0,
+            divisions: 9,
+            label: '${(_mvDanmakuOpacity * 100).round()}%',
+            slotWidth: kSliderValueSlotPercent,
+            icon: Icons.opacity_outlined,
+            onChanged: (v) => setState(() => _mvDanmakuOpacity = v),
+            onChangeEnd: (v) => _settingsRepository.setMvDanmakuOpacity(v),
           ),
         // v54：MV 弹幕速度与颜色（默认随机，与歌曲弹幕组同模式同口径）。
         if (_mvDanmakuEnabled)
@@ -6889,7 +6967,6 @@ class _SettingsPageState extends State<SettingsPage>
                 subtitle: const Text('在播放页叠加歌曲弹幕'),
                 value: enabled,
                 onChanged: (v) {
-                  AppHaptics.lightImpact(HapticCategory.control);
                   _settingsRepository.setSongDanmakuEnabled(v);
                 },
               ),
@@ -6968,7 +7045,6 @@ class _SettingsPageState extends State<SettingsPage>
                     subtitle: const Text('隐藏播放页的发弹幕按钮，仅浏览弹幕'),
                     value: readOnly,
                     onChanged: (v) {
-                      AppHaptics.lightImpact(HapticCategory.control);
                       _settingsRepository.setSongDanmakuReadOnly(v);
                     },
                   ),
@@ -6987,14 +7063,14 @@ class _SettingsPageState extends State<SettingsPage>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Gap(AppSpacing.sm),
+        _buildGroupLabel('内容与评论', colorScheme, first: true),
         // 本地歌曲没有在线评论：默认关闭评论 tab 与「看评论」入口；
         // 关掉该开关后本地歌曲恢复显示，在线歌曲不受影响
         // search: 本地音乐 评论区 评论 tab 看评论 关闭评论 本地歌曲
         AppSwitchTile(
-          title: const Text('关闭本地音乐评论区'),
+                    title: const Text('关闭本地音乐评论区'),
           value: _closeLocalMusicComments,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() {
               _closeLocalMusicComments = value;
             });
@@ -7003,14 +7079,14 @@ class _SettingsPageState extends State<SettingsPage>
             context.read<PlayerProvider>().setCloseLocalMusicComments(value);
           },
         ),
+        _buildGroupLabel('在线信息匹配', colorScheme),
         // 本地/云盘歌曲在线信息匹配：自动匹配开关（关闭时终止进行中的轮次）
         // search: 自动匹配 在线信息 匹配 封面 歌词 评论 本地歌曲
         AppSwitchTile(
-          title: const Text('自动匹配在线信息'),
+                    title: const Text('自动匹配在线信息'),
           subtitle: const Text('为本地与云盘歌曲搜索匹配在线歌曲，补充封面、歌词与评论区'),
           value: _autoMatchOnlineInfo,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _autoMatchOnlineInfo = value);
             _settingsRepository.setAutoMatchOnlineInfo(value);
             if (!value) context.read<SongMatchProvider>().cancelAutoMatch();
@@ -7058,13 +7134,13 @@ class _SettingsPageState extends State<SettingsPage>
             showToast('已清除全部匹配记录');
           },
         ),
+        _buildGroupLabel('列表交互', colorScheme),
         // search: miniplayer 迷你播放条 滑动切歌 切歌
         AppSwitchTile(
-          title: const Text('MiniPlayer 滑动切歌'),
+                    title: const Text('MiniPlayer 滑动切歌'),
           subtitle: const Text('浮动迷你播放器暂不支持滑动切歌'),
           value: _miniPlayerSwipeSwitch,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() {
               _miniPlayerSwipeSwitch = value;
             });
@@ -7075,10 +7151,9 @@ class _SettingsPageState extends State<SettingsPage>
         ),
         // search: 收藏 歌单 排序 最近点击 顺序
         AppSwitchTile(
-          title: const Text('收藏歌单按最近点击排序'),
+                    title: const Text('收藏歌单按最近点击排序'),
           value: _sortCollectedByLatestClick,
           onChanged: (value) {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() {
               _sortCollectedByLatestClick = value;
             });
@@ -7164,7 +7239,6 @@ class _SettingsPageState extends State<SettingsPage>
           onChanged: (value) {
             // 先给本次操作留一点手感，再落盘：关总开关时这次仍会震动，
             // 与全站「开关改动即反馈」的既有约定一致。
-            AppHaptics.lightImpact(HapticCategory.control);
             AppHaptics.setEnabled(value);
             // 总开关也参与震动服务的采集判定：关掉后立刻拆掉频谱采集，
             // 不让 FFT 为一个永远不点火的震动空转。
@@ -7172,9 +7246,16 @@ class _SettingsPageState extends State<SettingsPage>
             setState(() {});
           },
         ),
-        // 以下七项是总开关的从属项：关着时类别细分没有意义，直接隐藏
-        if (AppHaptics.enabled) ...[
-          const SettingsGroupHeading('按类别控制'),
+        // 以下七项是总开关的从属项：关着时类别细分没有意义，直接隐藏。
+        // IA 收敛：14 行（7 开关 + 7 类型下拉）收进折叠区，首屏只留总开关。
+        // 内容必须放在 builder 闭包内（索引生成器 _followWidgetClass 安全前提）。
+        if (AppHaptics.enabled)
+          SettingsCollapsibleSection(
+            title: '按类别控制',
+            childCount: 14,
+            builder: (cs) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
           // search: 播放控制 播放键 暂停 上一首 下一首 切歌 播放模式 收藏 红心 进度条
           AppSwitchTile(
             title: const Text('播放控制按钮'),
@@ -7275,15 +7356,21 @@ class _SettingsPageState extends State<SettingsPage>
               title: const Text('悬浮播放器拖拽的震动类型'),
               subtitle: _hapticTypeDropdown(HapticCategory.floatingPlayer),
             ),
-        ],
-        const SettingsGroupHeading('音乐节奏震动'),
+              ],
+            ),
+          ),
+        SettingsCollapsibleSection(
+          title: '音乐节奏震动',
+          childCount: 7,
+          builder: (cs) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
         // search: 音乐 节奏 鼓点 节拍 震动 低音 马达 踩点 律动
         AppSwitchTile(
           title: const Text('音乐节奏震动'),
           subtitle: const Text('跟着鼓点震动。默认关闭；播放中生效，无需开启频谱显示，范围可在下方选择'),
           value: _musicHapticsEnabled,
           onChanged: (value) async {
-            AppHaptics.lightImpact(HapticCategory.control);
             setState(() => _musicHapticsEnabled = value);
             await _settingsRepository.setMusicHapticsEnabled(value);
             await MusicHapticsService.instance.setEnabled(value);
@@ -7295,69 +7382,36 @@ class _SettingsPageState extends State<SettingsPage>
             title: const Text('生效范围'),
             subtitle: _musicHapticsScopeDropdown(),
           ),
-          // search: 强度 力度 震感 振幅
-          ListTile(
-            title: const Text('震动强度'),
-            // tv: TV 构建换 RemoteSlider（P-C）
-            subtitle: kTvBuild
-                ? RemoteSlider(
-                    value: _musicHapticsStrength,
-                    min: 0.2,
-                    max: 1.0,
-                    divisions: 8,
-                    label: '${(_musicHapticsStrength * 100).round()}%',
-                    onChanged: (v) async {
-                      setState(() => _musicHapticsStrength = v);
-                      await _settingsRepository.setMusicHapticsStrength(v);
-                      await MusicHapticsService.instance.setStrength(v);
-                    },
-                  )
-                : M3ESlider(
-                    decoration: kSettingsSliderDecoration,
-                    value: _musicHapticsStrength,
-                    min: 0.2,
-                    max: 1.0,
-                    divisions: 8,
-                    label: '${(_musicHapticsStrength * 100).round()}%',
-                    onChanged: (v) async {
-                      setState(() => _musicHapticsStrength = v);
-                      await _settingsRepository.setMusicHapticsStrength(v);
-                      await MusicHapticsService.instance.setStrength(v);
-                    },
-                  ),
-            trailing: _statusText('${(_musicHapticsStrength * 100).round()}%'),
+          // search-item: 震动强度 | 强度 力度 震感 振幅
+          SettingsSliderRow(
+            title: '震动强度',
+            value: _musicHapticsStrength,
+            min: 0.2,
+            max: 1.0,
+            divisions: 8,
+            label: '${(_musicHapticsStrength * 100).round()}%',
+            slotWidth: kSliderValueSlotPercent,
+            icon: Icons.vibration,
+            onChanged: (v) async {
+              setState(() => _musicHapticsStrength = v);
+              await _settingsRepository.setMusicHapticsStrength(v);
+              await MusicHapticsService.instance.setStrength(v);
+            },
           ),
-          // search: 灵敏度 敏感 阈值 漏拍 误触发
-          ListTile(
-            title: const Text('检测灵敏度'),
-            // tv: TV 构建换 RemoteSlider（P-C）
-            subtitle: kTvBuild
-                ? RemoteSlider(
-                    value: _musicHapticsSensitivity,
-                    min: 0.3,
-                    max: 3.0,
-                    // 无极连续调节：阈值是模拟量，27 档的节点反而限制手感
-                    label: _musicHapticsSensitivity.toStringAsFixed(2),
-                    onChanged: (v) async {
-                      setState(() => _musicHapticsSensitivity = v);
-                      await _settingsRepository.setMusicHapticsSensitivity(v);
-                      await MusicHapticsService.instance.setSensitivity(v);
-                    },
-                  )
-                : M3ESlider(
-                    decoration: kFreeSliderDecoration,
-                    value: _musicHapticsSensitivity,
-                    min: 0.3,
-                    max: 3.0,
-                    // 无极连续调节：阈值是模拟量，27 档的节点反而限制手感
-                    label: _musicHapticsSensitivity.toStringAsFixed(2),
-                    onChanged: (v) async {
-                      setState(() => _musicHapticsSensitivity = v);
-                      await _settingsRepository.setMusicHapticsSensitivity(v);
-                      await MusicHapticsService.instance.setSensitivity(v);
-                    },
-                  ),
-            trailing: _statusText(_musicHapticsSensitivity.toStringAsFixed(2)),
+          // search-item: 检测灵敏度 | 灵敏度 敏感 阈值 漏拍 误触发
+          SettingsSliderRow(
+            title: '检测灵敏度',
+            value: _musicHapticsSensitivity,
+            min: 0.3,
+            max: 3.0,
+            label: _musicHapticsSensitivity.toStringAsFixed(2),
+            slotWidth: kSliderValueSlotDecimal,
+            icon: Icons.sensors,
+            onChanged: (v) async {
+              setState(() => _musicHapticsSensitivity = v);
+              await _settingsRepository.setMusicHapticsSensitivity(v);
+              await MusicHapticsService.instance.setSensitivity(v);
+            },
           ),
           // search: 波形 触感 清脆 脉冲 平滑 手感 包络 衰减
           ListTile(
@@ -7448,7 +7502,6 @@ class _SettingsPageState extends State<SettingsPage>
             subtitle: const Text('让军鼓、踩镲这类高频瞬态也震一下。关掉只剩低音鼓'),
             value: _musicHapticsSnare,
             onChanged: (value) async {
-              AppHaptics.lightImpact(HapticCategory.control);
               setState(() => _musicHapticsSnare = value);
               await _settingsRepository.setMusicHapticsSnare(value);
               await MusicHapticsService.instance.setSnareEnabled(value);
@@ -7464,6 +7517,9 @@ class _SettingsPageState extends State<SettingsPage>
             ),
           ),
         ],
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -7742,8 +7798,8 @@ class _SettingsPageState extends State<SettingsPage>
         : null;
     try {
       // 桌面图标由系统保存，不能只删除偏好；恢复新版图标后再清理设置。
-      if (!kTvBuild && Platform.isAndroid && _legacyAppIconEnabled) {
-        await _appIconChannel.invokeMethod<void>('setLegacyIcon', false);
+      if (!kTvBuild && Platform.isAndroid && _appIcon != 'modern') {
+        await _appIconChannel.invokeMethod<void>('setIcon', 'modern');
       }
       if (windowsRuntime != null) {
         // 作废重置前还在进行的快照读取，避免旧值晚到后又覆盖默认值。
@@ -7814,15 +7870,15 @@ class _SettingsPageState extends State<SettingsPage>
           },
         ),
         if (Platform.isAndroid) ...[
-          // search: 图标 旧版 桌面图标 恢复
-          AppSwitchTile(
-            title: const Text('还原旧版本 App 图标'),
-            subtitle: const Text('将桌面图标切换为旧版渐变音符图标'),
-            value: _legacyAppIconEnabled,
-            onChanged: (value) {
-              // ignore: discarded_futures
-              _setLegacyAppIconEnabled(value);
-            },
+          // search: 图标 切换 桌面图标 图标列表
+          ListTile(
+            title: const Text('切换图标'),
+            subtitle: Text(
+              '桌面图标：${_appIconLabels[_appIcon] ?? _appIcon}（点击选择，仅 Android）',
+            ),
+            leading: const Icon(Icons.apps),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _showAppIconPicker(context),
           ),
         ],
         // search: 更新
@@ -9486,3 +9542,14 @@ class _DanmakuColorRow extends StatelessWidget {
     );
   }
 }
+
+
+
+
+
+
+
+
+
+
+

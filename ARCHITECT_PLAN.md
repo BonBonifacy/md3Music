@@ -40,6 +40,18 @@ Ready。使用已确认的上游引用和内容基线完成同步。旧 [下载�
 
 三方预演仅在 `lib/core/utils/local_lyric_loader.dart` 和 `lib/modules/settings/settings_page.dart` 发现冲突。歌词合并复用 `_readMp4Lyrics` 与现有大小限制；设置页同时应用 `GlassTopMask` 与 `openDownloads`。`kugou_api_server/rust` 和 app 内四 ABI 的 `libkugou_server.so` 在此轮上游快照间一致，继续使用 fork 已验证的版本。
 
+### 2026-12-04 续同步
+
+状态为 Ready。fork 的本地和远端均为 `7ff86106`。上游以新的公开快照 `db629466` 替换历史，以上轮已同步快照 `91dca89a` 为内容基线，三方合并预演无冲突。
+
+静态分析发现自动合并生成两个 `AppBar.actions` 参数。将 fork 的下载按钮追加到上游列表，保留搜索与播放页预览各自的显示条件。
+
+| 编号 | 场景 | 可观察结果 |
+| --- | --- | --- |
+| AC-08 | 同步新的公开快照 | 合并提交保留 `7ff86106` 和 `db629466` 两个父提交，合入设置导航、歌词渲染和 Android 图标变动。 |
+| AC-09 | 从新设置页进入 fork 下载管理 | `SettingsPage` 的下载按钮仍调用 `openDownloads`，设置跳转、下载页、桌面标签及歌词渲染回归通过。 |
+| AC-10 | 推进远端并触发构建 | 远端分支和 Android Impeller Build 运行记录均指向本轮合并提交。 |
+
 ## ⚙️ Pre-requisites & Hidden Dependencies
 
 ### 环境与依赖
@@ -58,6 +70,8 @@ Ready。使用已确认的上游引用和内容基线完成同步。旧 [下载�
 - 续用 `.github/workflows/build-android-impeller.yml` 固定的 Flutter 3.47.9 和既有 NDK 配置。在根目录执行 `flutter pub get` 更新应用锁文件，再执行 `flutter pub get --enforce-lockfile` 验证。
 - 上游 ALAC 库的分发路径为 `third_party/just_audio/android/src/main/jniLibs/`，`jni/obj/` 和 `jni/libs/` 是 NDK 中间产物和重复输出。新出现的 `.dart_tool/` 缓存含构建机的绝对路径，同步时从合并树排除。
 - 通过普通快进推送保护远端并发修改。工作流限定了 fork 分支与路径，推送后按新提交 SHA 查运行记录，避免把上一轮或其他分支的运行算作本轮。
+
+本轮 `pubspec.yaml` 增加 `assets/icon-contributions/` 资源目录，依赖版本继续使用已有锁文件和 Flutter 3.47.9。远端分支使用 GitHub 连接按预期旧 SHA 快进，分支移动前先核对 Git 文件树。
 
 ## 🗺️ Step-by-Step Execution Roadmap
 
@@ -85,7 +99,7 @@ Ready。使用已确认的上游引用和内容基线完成同步。旧 [下载�
 - [x] S06 合并 `LocalLyricLoader` 的 MP4 入口与 MP3/FLAC 回退路径，满足 AC-06。
 - [x] S07 合并 `SettingsPage` 顶栏与下载导航，满足 AC-06。
 - [x] S08 更新 `pubspec.lock` 中 `prism_ui` 的依赖解，满足 AC-06。
-- [ ] S09 推送 `rust-local-force-fork` 并确认 Android 构建运行，满足 AC-07。
+- [x] S09 推送 `rust-local-force-fork` 并确认 Android 构建运行，满足 AC-07。
 
 | 步骤 | 依赖 | 文件或符号 | 实施要点与契约 | 完成条件 | 验证编号 |
 | --- | --- | --- | --- | --- | --- |
@@ -94,6 +108,20 @@ Ready。使用已确认的上游引用和内容基线完成同步。旧 [下载�
 | S07 | S05 | `SettingsPage`、`openDownloads` | 保留玻璃修饰和原下载导航调用 | 设置页可编译、下载回归通过 | V07 |
 | S08 | S05 | `pubspec.yaml`、`pubspec.lock` | 保留已锁定版本，解析新增依赖 | 严格锁校验通过 | V07 |
 | S09 | S06 至 S08 | fork 远端与 `build-android-impeller.yml` | 普通推送触发工作流 | 远端提交和运行一致 | V08 |
+
+### 2026-12-04 合并与回归
+
+从已验证的预演树开始，退出条件为功能回归通过，远端提交与工作流运行相符。
+
+- [x] S10 以 `91dca89a` 为内容基线，将 `db629466` 合并到 fork，满足 AC-08。
+- [x] S11 使用 `test/modules/settings` 及相关现有测试验证设置、下载和歌词入口，满足 AC-09。
+- [ ] S12 推进 GitHub 的 `rust-local-force-fork` 并按合并 SHA 核对 Android 构建，满足 AC-10。
+
+| 步骤 | 依赖 | 文件或符号 | 实施要点与契约 | 完成条件 | 验证编号 |
+| --- | --- | --- | --- | --- | --- |
+| S10 | 已获取快照 | Git 合并树 | 保留 fork 原提交和本轮上游父提交 | 发布的文件树与预演及已验证修改一致 | V09 |
+| S11 | S10 | `SettingsPage`、`ResponsiveShell`、`openDownloads` | 检查设置与下载入口及新增的资源声明 | 锁校验、静态分析和相关测试通过 | V10 |
+| S12 | S11 | fork 远端与 `build-android-impeller.yml` | 快进分支以触发 push 构建 | 分支头和构建使用同一 SHA | V11 |
 
 ## 🧪 Verification & Testing Strategy
 
@@ -128,7 +156,7 @@ foreach ($target in @('aarch64-linux-android', 'armv7-linux-androideabi', 'i686-
 | --- | --- | --- | --- | --- | --- |
 | V06 | S05 / AC-05 | 快照祖先、冲突与产物 | 根目录以 `git show --format=%P -s` 检查合并父提交，以 `git ls-files -u` 和 `git diff --check` 检查合并结果，并比较分发库的 Git blob | 两个父提交符合预期，冲突清零，分发库保留 | 合并路径与分发库检查通过。手工修改无空白问题，全量差异有 187 处与上游一致的空白提示 |
 | V07 | S06 至 S08 / AC-06 | 内嵌歌词、下载导航、依赖 | 根目录在 Flutter 3.47.9 下执行下方命令 | 锁校验、分析和相关测试通过 | 通过，45 项测试，静态分析 0 错误、48 个警告和 246 个提示。锁文件只新增 `prism_ui`、`freezed_annotation` 和 `json_annotation` |
-| V08 | S09 / AC-07 | 远端分支及构建触发 | 根目录用 `git ls-remote origin refs/heads/rust-local-force-fork` 查远端提交，再按该 SHA 查询 GitHub Actions 的 push 运行 | 提交一致且出现 Android Impeller Build 运行 | 推送后按 [GitHub Actions 运行记录](https://github.com/BonBonifacy/md3Music/actions/workflows/build-android-impeller.yml?query=branch%3Arust-local-force-fork) 验证 |
+| V08 | S09 / AC-07 | 远端分支及构建触发 | 查远端分支头，再按该 SHA 查询 GitHub Actions 的 push 运行 | 提交一致且出现 Android Impeller Build 运行 | 通过，`7ff86106` 的 [Android Impeller Build #6](https://github.com/BonBonifacy/md3Music/actions/runs/47108197894) 已成功完成 |
 
 ```powershell
 flutter pub get --enforce-lockfile --offline
@@ -137,3 +165,11 @@ flutter test --no-pub --reporter expanded test/core/utils/local_lyric_loader_tes
 ```
 
 离线锁校验需要先运行 `flutter pub get` 填充 Pub 缓存。
+
+### 2026-12-04 验证矩阵
+
+| 验证编号 | 对应步骤与验收项 | 场景或风险 | 工作目录与命令或操作 | 预期结果 | 状态与证据 |
+| --- | --- | --- | --- | --- | --- |
+| V09 | S10 / AC-08 | 快照基线与 fork 改动 | 根目录执行 `git merge-tree --write-tree --merge-base=91dca89a 7ff86106 db629466`，核对合并父提交和设置顶栏按钮 | 合并树保留双方变动 | 预演无文本冲突，顶栏修复通过回归，全量检查的 5 处空白提示均来自上游 |
+| V10 | S11 / AC-09 | 依赖、新设置入口、既有下载和歌词 | 根目录使用 Flutter 3.47.9 及现有 Pub 缓存执行 `flutter pub get --enforce-lockfile --offline` 和 `flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings`，再执行 `flutter test --no-pub --reporter expanded --concurrency=4 test/modules/settings test/modules/download/download_page_test.dart test/core/layout/responsive_shell_tab_toggle_test.dart test/widgets/apple_lyrics/renderers/lyric_sweep_fill_test.dart test/widgets/glass_switch_tile_test.dart` | 静态分析无错误，相关测试通过 | 通过。依赖锁校验成功，修复重复参数后静态分析 0 错误，343 项测试通过 |
+| V11 | S12 / AC-10 | 远端分支和构建触发 | 获取远端分支头，并按提交 SHA 核对 Actions 的 push 运行 | 构建和分支使用同一提交 | 推送后按 [GitHub Actions 运行记录](https://github.com/BonBonifacy/md3Music/actions/workflows/build-android-impeller.yml?query=branch%3Arust-local-force-fork) 核对 |
