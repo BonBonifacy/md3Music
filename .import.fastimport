@@ -35762,3 +35762,77 @@ style(icon): 红底音符图标前景缩至 85%，四周留白更接近系统图
 前景与单色层按中心等比缩到 85%（音符宽 396→336），background 保持不变，
 桌面观感与其他两个图标一致。
 from :3300
+commit refs/heads/rust-local-force
+mark :3302
+author github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> 1796358343 +0000
+committer github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> 1796358343 +0000
+data 32
+chore: update GitHub star trend
+from :3301
+commit refs/heads/rust-local-force
+mark :3303
+author zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796371831 +0800
+committer zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796371831 +0800
+data 60
+fix(windows): 空闲后启用液态玻璃避免启动冻结
+from :3302
+commit refs/heads/rust-local-force
+mark :3304
+author zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796372558 +0800
+committer zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796372558 +0800
+data 49
+feat(windows): 增加极速便携版打包入口
+from :3303
+commit refs/heads/rust-local-force
+mark :3305
+author zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796434517 +0800
+committer zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796434517 +0800
+data 227
+fix(android): 启动主题允许横屏内容进入刘海区
+
+桌面 activity-alias 未继承 NormalTheme，实际窗口沿用 LaunchTheme；补齐 API 27+ 浅色与夜间启动主题的 shortEdges，消除横屏左侧黑边。
+from :3304
+commit refs/heads/rust-local-force
+mark :3306
+author zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796434538 +0800
+committer zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796434538 +0800
+data 231
+fix(library): 空库横屏只保留一个扫描入口
+
+宽屏 Row 与窄横屏 Column 统一仅在有歌曲时显示分类行扫描按钮；空库保留标题栏入口，并覆盖两种横屏宽度的唯一性与菜单可用性。
+from :3305
+commit refs/heads/rust-local-force
+mark :3307
+author zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796438752 +0800
+committer zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796438752 +0800
+data 221
+refactor: 优化横屏 NavigationRail 尺寸与胶囊适配逻辑
+
+拆分 NavigationRail 槽位宽度为仅图标/带文字模式，新增胶囊宽度常量
+添加测试验证窄 rail 安全区与文字模式宽度保留
+from :3306
+commit refs/heads/rust-local-force
+mark :3308
+author zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796445454 +0800
+committer zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796445454 +0800
+data 234
+fix(layout): 统一横屏挖孔安全区与侧栏背景
+
+自定义壁纸下半透明 NavigationRail 与左侧未覆盖的挖孔区域存在色差；在 SafeArea 下方补同色背景，不改变原有避让宽度和播放器几何。
+from :3307
+commit refs/heads/rust-local-force
+mark :3309
+author zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796445511 +0800
+committer zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796445511 +0800
+data 293
+feat(settings): 支持调节侧边栏宽度
+
+新增全平台侧边栏宽度增量设置并持久化：Android -50~+50dp，桌面 -100~+100dp，0 保持当前默认；手机横屏默认基准增加 8dp，Windows 桌面外壳同步叠加宽度。补充设备范围、边界与持久化测试。
+from :3308
+commit refs/heads/rust-local-force
+mark :3310
+author zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796447113 +0800
+committer zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796447113 +0800
+data 51
+docs: 更新 README.md 说明内容与构建信息
+from :3309

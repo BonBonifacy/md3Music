@@ -14,6 +14,7 @@ import 'package:provider/single_child_widget.dart';
 import 'package:quick_actions/quick_actions.dart';
 
 import 'core/build_flags.dart';
+import 'core/platform_capabilities.dart';
 import 'core/glass/glass_layer.dart';
 import 'core/glass/glass_localizations.dart';
 import 'core/glass/glass_mode.dart';
@@ -2975,10 +2976,26 @@ class _MainLayoutState extends State<_MainLayout>
     // 带底部导航栏的 compact 布局；页面按整屏高度布局的底部就被底栏槽位遮住。
     // 只在横屏 + 侧边面板（非底部布局）时让形态判定回到整屏宽度。
     final carMode = context.watch<CarModeProvider>();
-    final keepLandscapeRail =
-        carMode.active &&
-        !carMode.useBottomLayout &&
+    final isLandscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
+    final keepLandscapeRail =
+        carMode.active && !carMode.useBottomLayout && isLandscape;
+    // 窄 rail 只服务手机横屏；Windows/Pad/车机与 TV 保持原尺寸。Pad 判定
+    // 包含用户手动指定，车机则同时覆盖自动识别，避免大屏被宽度误判为手机。
+    final deviceType = context.select<DeviceProvider, DeviceType>(
+      (provider) => provider.deviceType,
+    );
+    final railWidthAdjustment = context.select<ThemeProvider, double>(
+      (provider) => provider.railWidthAdjustment,
+    );
+    final compactPhoneRail = shouldUseCompactPhoneRail(
+      isAndroid: isAndroidPlatform,
+      isTv: kTvBuild,
+      isLandscape: isLandscape,
+      isPad: isPadLayout(context),
+      deviceType: deviceType,
+      carModeActive: carMode.active,
+    );
 
     // 安全守卫：如果当前选中索引超出可见 tab 范围，重置到最后一个
     if (_selectedIndex >= visibleTabs.length) {
@@ -3017,6 +3034,10 @@ class _MainLayoutState extends State<_MainLayout>
     // / [_onBarFormSettingChanged]），不走这里，避免「目标没变却被当导航」。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      // 发现页由首个区块/终态单独发信号；其余一级页首帧绘制后即可挂载玻璃。
+      if (currentTab.id != 'discover') {
+        markWindowsGlassFirstScreenReady();
+      }
       _syncBarFormTarget();
     });
 
@@ -3119,6 +3140,8 @@ class _MainLayoutState extends State<_MainLayout>
                   // 故与 kHideNavBarOnSecondaryPages 同一模式挂监听。
                   scrollCollapseEnabled: kNavBarScrollCollapseEnabled.value,
                   useFullWidthForBreakpoint: keepLandscapeRail,
+                  compactPhoneRail: compactPhoneRail,
+                  railWidthAdjustment: railWidthAdjustment,
                   // 车机模式隐藏了 MiniPlayer，rail 布局必须自己让出底部
                   // 系统 Taskbar（平板横屏）的 inset，否则列表底部被盖住。
                   reserveBottomInRail: keepLandscapeRail,

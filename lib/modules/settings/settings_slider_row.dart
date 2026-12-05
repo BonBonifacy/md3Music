@@ -20,6 +20,7 @@ const double kSliderValueSlotMs = 56;
 const double kSliderValueSlotSeconds = 48;
 const double kSliderValueSlotDecimal = 44;
 const double kSliderValueSlotLufs = 64;
+const double kSliderValueSlotDp = 56;
 
 class SettingsSliderRow extends StatelessWidget {
   const SettingsSliderRow({

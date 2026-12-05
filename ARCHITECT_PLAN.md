@@ -52,6 +52,18 @@ Ready。使用已确认的上游引用和内容基线完成同步。旧 [下载�
 | AC-09 | 从新设置页进入 fork 下载管理 | `SettingsPage` 的下载按钮仍调用 `openDownloads`，设置跳转、下载页、桌面标签及歌词渲染回归通过。 |
 | AC-10 | 推进远端并触发构建 | 远端分支和 Android Impeller Build 运行记录均指向本轮合并提交。 |
 
+### 2026-12-05 续同步
+
+状态为 Ready。以上一轮公开快照 `db629466` 为内容基线，将 `85d695d` 合入本地与远端一致的 `5751a20f`。预演唯一的文本冲突位于 `README.md` 的工具链说明。
+
+首轮测试发现 `library_header_layout_test.dart` 的既有 `find.byType(SwitchListTile)` 同时匹配扫描菜单的两个开关。按「过滤不超过 60 秒的音频」定位，继续核对滚动、开关、扫描与焦点。
+
+| 编号 | 场景 | 可观察结果 |
+| --- | --- | --- |
+| AC-11 | 合并横屏导航和 Windows 玻璃启动改动 | 合并提交包含 `5751a20f` 和 `85d695d`。`ResponsiveScaffold` 采用上游导航栏宽度行为，`SettingsPage` 继续提供下载入口。 |
+| AC-12 | 核对构建与文档 | README 区分上游验证环境与 fork 的 Impeller 版本，相关 Flutter 回归及 PowerShell、Android 样式文件检查通过。 |
+| AC-13 | 推进 fork 并触发 Android 构建 | 远端分支头和 Android Impeller Build 运行使用同一提交。 |
+
 ## ⚙️ Pre-requisites & Hidden Dependencies
 
 ### 环境与依赖
@@ -72,6 +84,8 @@ Ready。使用已确认的上游引用和内容基线完成同步。旧 [下载�
 - 通过普通快进推送保护远端并发修改。工作流限定了 fork 分支与路径，推送后按新提交 SHA 查运行记录，避免把上一轮或其他分支的运行算作本轮。
 
 本轮 `pubspec.yaml` 增加 `assets/icon-contributions/` 资源目录，依赖版本继续使用已有锁文件和 Flutter 3.47.9。远端分支使用 GitHub 连接按预期旧 SHA 快进，分支移动前先核对 Git 文件树。
+
+12 月 5 日的验证使用仓库根目录、PowerShell 和已缓存的 Flutter 3.47.9（Dart 3.13.7）。README 的 Rust 版本由 `kugou_api_server/rust/rust-toolchain.toml` 和 `build_desktop.ps1` 确认。Windows 玻璃效果涉及首屏就绪和空闲计时，使用 `glass_layer_startup_test.dart` 验证启用与超时路径。
 
 ## 🗺️ Step-by-Step Execution Roadmap
 
@@ -115,13 +129,27 @@ Ready。使用已确认的上游引用和内容基线完成同步。旧 [下载�
 
 - [x] S10 以 `91dca89a` 为内容基线，将 `db629466` 合并到 fork，满足 AC-08。
 - [x] S11 使用 `test/modules/settings` 及相关现有测试验证设置、下载和歌词入口，满足 AC-09。
-- [ ] S12 推进 GitHub 的 `rust-local-force-fork` 并按合并 SHA 核对 Android 构建，满足 AC-10。
+- [x] S12 推进 GitHub 的 `rust-local-force-fork` 并按合并 SHA 核对 Android 构建，满足 AC-10。
 
 | 步骤 | 依赖 | 文件或符号 | 实施要点与契约 | 完成条件 | 验证编号 |
 | --- | --- | --- | --- | --- | --- |
 | S10 | 已获取快照 | Git 合并树 | 保留 fork 原提交和本轮上游父提交 | 发布的文件树与预演及已验证修改一致 | V09 |
 | S11 | S10 | `SettingsPage`、`ResponsiveShell`、`openDownloads` | 检查设置与下载入口及新增的资源声明 | 锁校验、静态分析和相关测试通过 | V10 |
 | S12 | S11 | fork 远端与 `build-android-impeller.yml` | 快进分支以触发 push 构建 | 分支头和构建使用同一 SHA | V11 |
+
+### 2026-12-05 合并与验证
+
+从已预演的合并树开始，以本地验证通过且远端触发成功为退出条件。
+
+- [x] S13 合并 `85d695d` 并在 `README.md` 记录 fork 的实际构建版本，满足 AC-11、AC-12。
+- [x] S14 验证横屏导航栏、Windows 玻璃启动、设置与下载入口，满足 AC-12。
+- [ ] S15 推进 fork 远端并核对 `Android Impeller Build` 的提交，满足 AC-13。
+
+| 步骤 | 依赖 | 文件或符号 | 实施要点与契约 | 完成条件 | 验证编号 |
+| --- | --- | --- | --- | --- | --- |
+| S13 | 已获取快照 | 合并树、`README.md` | 保留下载说明，记录上游与 fork 的工具链版本 | 无冲突标记，父提交与预期一致 | V12 |
+| S14 | S13 | `ResponsiveScaffold`、`glass_mode.dart`、`SettingsPage`、`windows.ps1` | 使用项目回归和语法检查 | 静态分析、相关测试与脚本检查通过 | V13 |
+| S15 | S14 | 远端分支与 Impeller 工作流 | 快进更新并查询运行记录 | 分支头和运行 SHA 一致 | V14 |
 
 ## 🧪 Verification & Testing Strategy
 
@@ -172,4 +200,18 @@ flutter test --no-pub --reporter expanded test/core/utils/local_lyric_loader_tes
 | --- | --- | --- | --- | --- | --- |
 | V09 | S10 / AC-08 | 快照基线与 fork 改动 | 根目录执行 `git merge-tree --write-tree --merge-base=91dca89a 7ff86106 db629466`，核对合并父提交和设置顶栏按钮 | 合并树保留双方变动 | 预演无文本冲突，顶栏修复通过回归，全量检查的 5 处空白提示均来自上游 |
 | V10 | S11 / AC-09 | 依赖、新设置入口、既有下载和歌词 | 根目录使用 Flutter 3.47.9 及现有 Pub 缓存执行 `flutter pub get --enforce-lockfile --offline` 和 `flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings`，再执行 `flutter test --no-pub --reporter expanded --concurrency=4 test/modules/settings test/modules/download/download_page_test.dart test/core/layout/responsive_shell_tab_toggle_test.dart test/widgets/apple_lyrics/renderers/lyric_sweep_fill_test.dart test/widgets/glass_switch_tile_test.dart` | 静态分析无错误，相关测试通过 | 通过。依赖锁校验成功，修复重复参数后静态分析 0 错误，343 项测试通过 |
-| V11 | S12 / AC-10 | 远端分支和构建触发 | 获取远端分支头，并按提交 SHA 核对 Actions 的 push 运行 | 构建和分支使用同一提交 | 推送后按 [GitHub Actions 运行记录](https://github.com/BonBonifacy/md3Music/actions/workflows/build-android-impeller.yml?query=branch%3Arust-local-force-fork) 核对 |
+| V11 | S12 / AC-10 | 远端分支和构建触发 | 获取远端分支头，并按提交 SHA 核对 Actions 的 push 运行 | 构建和分支使用同一提交 | 通过，`5751a20f` 的 [Android Impeller Build #7](https://github.com/BonBonifacy/md3Music/actions/runs/47268495156) 已成功完成 |
+
+### 2026-12-05 验证矩阵
+
+| 验证编号 | 对应步骤与验收项 | 场景或风险 | 工作目录与命令或操作 | 预期结果 | 状态与证据 |
+| --- | --- | --- | --- | --- | --- |
+| V12 | S13 / AC-11、AC-12 | 合并基线与 README | 根目录检查合并树和两个父提交，运行 `git diff --check` | 消除 README 冲突，发布的合并树一致 | README 已按分支工具链解决，差异检查通过 |
+| V13 | S14 / AC-12 | 回归和构建文件 | 根目录用 Flutter 3.47.9 执行下方命令。用 PowerShell Parser 检查 `scripts/tasks/windows.ps1`，并解析 `res/values-v27` 和 `res/values-night-v27` 的样式 XML | 分析无错误，回归和语法检查通过 | 通过。全量分析 0 错误、49 个警告，测试文件分析无问题。修正扫描开关选择器后 53 项回归通过，PowerShell 和两份 XML 均有效 |
+| V14 | S15 / AC-13 | 远端与构建触发 | 获取远端头并按合并 SHA 查询 push 运行 | 分支和构建 SHA 一致 | 待查 [GitHub Actions 运行记录](https://github.com/BonBonifacy/md3Music/actions/workflows/build-android-impeller.yml?query=branch%3Arust-local-force-fork) |
+
+```powershell
+flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings test/modules/library/library_header_layout_test.dart
+flutter test --no-pub --reporter expanded --concurrency=4 test/core/glass/glass_layer_startup_test.dart test/core/layout/responsive_layout_car_breakpoint_test.dart test/modules/library/library_header_layout_test.dart test/providers/theme_provider_nav_label_behavior_test.dart test/modules/settings/settings_navigation_test.dart test/modules/settings/settings_transition_test.dart test/modules/download/download_page_test.dart
+```

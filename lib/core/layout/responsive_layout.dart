@@ -7,6 +7,7 @@ import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:provider/provider.dart';
 
 import '../build_flags.dart';
+import '../platform_capabilities.dart';
 import 'bottom_chrome_dimens.dart';
 import 'bottom_chrome_scope.dart';
 import 'bottom_chrome_sink.dart';
@@ -69,10 +70,20 @@ const Duration kScrollCollapseSettleDuration = Duration(milliseconds: 180);
 bool usesNavigationRail(double width) => width >= compactBreakpoint;
 bool usesTwoPane(double width) => width >= twoPaneBreakpoint;
 
-/// 横屏 NavigationRail 槽位宽的默认档（首次实测回填前的占位，与
-/// `_ResponsiveScaffoldState._railWidth` 的初值同源；rail 实际宽随文字档位由
-/// [_MeasureWidth] 实测，见 [navigationRailReservedWidth]）。
-const double kNavigationRailDefaultWidth = 96.0;
+/// 横屏 NavigationRail 在「仅图标」模式下的槽位宽。
+///
+/// 原先固定 96dp，手机横屏上留白过多；56dp 为设置增量 0 时的手机默认宽，
+/// 可容纳 40dp 选中胶囊与 24dp 图标，并比最初的 48dp 多 8dp 呼吸空间。
+const double kNavigationRailIconOnlyWidth = 56.0;
+
+/// 横屏 NavigationRail 显示文字时的槽位宽（保留原尺寸，避免标签挤压/溢出）。
+const double kNavigationRailLabeledWidth = 96.0;
+
+/// 横屏 rail 选中胶囊宽（仅 rail 使用；底部 NavigationBar 仍为 64dp）。
+const double kNavigationRailIndicatorWidth = 40.0;
+
+/// 横屏 NavigationRail 槽位宽的默认档（首次布局回填前的占位）。
+const double kNavigationRailDefaultWidth = kNavigationRailLabeledWidth;
 
 /// 横屏 rail 与内容区之间的分隔线占位宽（`VerticalDivider(thickness: 1,
 /// width: 1)`，见 `_buildRailLayout`）。
@@ -129,6 +140,30 @@ bool isPadLayout(BuildContext context) {
     case DeviceType.pad:
       return true;
   }
+}
+
+/// 是否启用手机专属的窄横屏 rail。
+///
+/// [isPad] 由 [isPadLayout] 按有效视口和用户覆盖设置计算；车机单独排除，
+/// 因为车机可能复用手机的设备类型设置，却仍属于大屏/面板布局。
+bool shouldUseCompactPhoneRail({
+  required bool isAndroid,
+  required bool isTv,
+  required bool isLandscape,
+  required bool isPad,
+  required DeviceType deviceType,
+  required bool carModeActive,
+}) {
+  final phoneLayout = switch (deviceType) {
+    DeviceType.phone => true,
+    DeviceType.pad => false,
+    DeviceType.auto => !isPad,
+  };
+  return isAndroid &&
+      !isTv &&
+      isLandscape &&
+      phoneLayout &&
+      !carModeActive;
 }
 
 /// 桌面外壳（侧栏 + 顶部工具栏）总开关。
@@ -525,6 +560,19 @@ class ResponsiveScaffold extends StatefulWidget {
   /// 下不计入 padding 的那部分）；非车机路径恒 false，布局零变化。
   final bool reserveBottomInRail;
 
+  /// 仅手机横屏启用窄 rail（默认 56dp + 40dp 胶囊）。
+  ///
+  /// 默认 false：Windows、Pad、车机/大屏与 TV 继续使用原 96dp rail 和 64dp
+  /// 胶囊。调用方负责结合平台、设备类型与车机状态判定，布局层不自行按宽度
+  /// 猜测，避免把大屏窗口误判成手机。
+  final bool compactPhoneRail;
+
+  /// 在当前平台默认 rail 宽度上的增量（dp），0 = 默认。
+  final double railWidthAdjustment;
+
+  /// 测试注入用；null 时按真实平台选择 Android / 便携版范围。
+  final bool? railWidthAdjustmentIsAndroid;
+
   /// 玻璃**宽屏同排**形态下，当前是否真的渲染悬浮胶囊（有歌 + 非车机）。
   ///
   /// 只影响 `_buildGlassDock` 的横向布点：有胶囊时 Dock 让出左侧一段、整组居中
@@ -550,6 +598,9 @@ class ResponsiveScaffold extends StatefulWidget {
     this.scrollCollapseEnabled = false,
     this.useFullWidthForBreakpoint = false,
     this.reserveBottomInRail = false,
+    this.compactPhoneRail = false,
+    this.railWidthAdjustment = 0,
+    this.railWidthAdjustmentIsAndroid,
     this.glassWideRowCapsulePresent = false,
   });
 
@@ -643,10 +694,17 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
   late final Animation<double> _railHideCurve;
 
   /// NavigationRail 的实测宽度（滑出槽位按它收缩）。由 [_MeasureWidth] 在
-  /// 首次布局时回填，兜底 96 = M3 rail 带 label 的默认宽；实测不触发
-  /// setState——槽位宽度在 AnimatedBuilder builder 内逐帧重读字段，量到
-  /// 新值自动生效。
+  /// 首次布局时回填，初始/兜底值见 [kNavigationRailDefaultWidth]；切换标签
+  /// 模式时按是否仅图标重置基准。实测不触发 setState——槽位宽度在
+  /// AnimatedBuilder builder 内逐帧重读字段，量到新值自动生效。
   double _railWidth = kNavigationRailDefaultWidth;
+
+  /// 当前标签模式下、未加用户增量的 rail 实测宽。null 表示等待首次测量；
+  /// 用户调整宽度时复用它，保证「0 = 平台默认」不是写死的近似值。
+  double? _railBaseWidth;
+  NavigationRailLabelType? _railLabelType;
+  bool? _railNarrowPhone;
+  double _railWidthAdjustment = 0;
 
   /// tv: 导航项焦点节点池，两个变体各一份（icon / selectedIcon），
   /// 在本 State 生命周期结束时统一 dispose。理由见 [_tvWrapNavIcon]。
@@ -1471,18 +1529,74 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
         NavigationRailLabelType.selected,
       NavigationDestinationLabelBehavior.alwaysHide => NavigationRailLabelType.none,
     };
+    final narrowPhoneRail =
+        widget.compactPhoneRail &&
+        labelType == NavigationRailLabelType.none;
+    final adjustment = ThemeProvider.normalizeRailWidthAdjustment(
+      widget.railWidthAdjustment,
+      isAndroid: widget.railWidthAdjustmentIsAndroid ?? isAndroidPlatform,
+    );
+    final baseChanged =
+        _railLabelType != labelType || _railNarrowPhone != narrowPhoneRail;
+    if (baseChanged) {
+      _railLabelType = labelType;
+      _railNarrowPhone = narrowPhoneRail;
+      _railBaseWidth = null;
+    }
+    if (baseChanged || _railWidthAdjustment != adjustment) {
+      // 以 +0 时实测到的平台默认宽为基准；首帧尚未测量时先用常量占位。
+      final base = _railBaseWidth ??
+          (narrowPhoneRail
+              ? kNavigationRailIconOnlyWidth
+              : kNavigationRailDefaultWidth);
+      final minUsableWidth = labelType == NavigationRailLabelType.none
+          ? kNavigationRailIndicatorWidth
+          : kNavigationRailLabeledWidth;
+      _railWidth = (base + adjustment).clamp(minUsableWidth, 400.0);
+    }
+    _railWidthAdjustment = adjustment;
+    // 手机窄栏或用户调整宽度时显式约束；+0 的其他平台仍传 null，沿用原主题。
+    final widthAdjusted = adjustment != 0;
+    final double? railMinWidth = narrowPhoneRail || widthAdjusted
+        ? _railWidth
+        : null;
+    navigationRailReservedWidth = _railWidth + kNavigationRailDividerWidth;
+    final railIndicatorWidth = narrowPhoneRail
+        ? kNavigationRailIndicatorWidth
+        : BottomChromeDimens.navCapsuleWidth;
+    final railTheme = NavigationRailTheme.of(context);
+    final railBackgroundColor =
+        railTheme.backgroundColor ??
+        Theme.of(context).navigationRailTheme.backgroundColor ??
+        Theme.of(context).colorScheme.surface;
+    final leftCutoutInset = mq.padding.left;
     return Scaffold(
       key: _scaffoldKey,
       appBar: widget.appBar,
       // 横屏左右安全区：侧栏与内容避开异形屏/圆角屏的左右 cutout（刘海横置）。
       // 只保护左右，上下留给页面自身的 AppBar / body 处理。
-      body: SafeArea(
-        top: false,
-        bottom: widget.reserveBottomInRail,
-        child: Padding(
-          padding: EdgeInsets.only(bottom: bottomExtra),
-          child: Row(
-          children: [
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 左侧挖孔安全区原本直接露出壁纸；自定义背景下，半透明 rail 与这条
+          // 未覆盖区域会形成明显色差。只在 SafeArea 下方补同色背景，不改避让
+          // 宽度，也不参与 rail 滑出/播放器端点的几何计算。
+          if (leftCutoutInset > 0)
+            Positioned(
+              key: const ValueKey('rail_cutout_background'),
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: leftCutoutInset,
+              child: ColoredBox(color: railBackgroundColor),
+            ),
+          SafeArea(
+            top: false,
+            bottom: widget.reserveBottomInRail,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: bottomExtra),
+              child: Row(
+                children: [
             // 横屏侧栏滑出：原来是 Visibility(maintainState) 硬切（Offstage 瞬间
             // 消失/出现，morph 转场时非常突兀）。现改为与竖屏底栏同一套逐帧动画
             // 语言——槽位宽度按收起进度收缩（SizedBox），rail 本体保持固有宽、
@@ -1534,6 +1648,9 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
                           child: _MeasureWidth(
                             onWidth: (w) {
                               if (w.isFinite && w > 0) {
+                                if (_railWidthAdjustment == 0) {
+                                  _railBaseWidth = w;
+                                }
                                 _railWidth = w;
                                 // 同步布局外消费方（形变浮层的胶囊端点解析）：
                                 // rail 实际占用 = 槽位 + 分隔线。
@@ -1546,6 +1663,7 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
                             // 同屏双 Region）。正常构建原样返回 NavigationRail。
                             child: _tvWrapNavRegion(
                               NavigationRail(
+                                minWidth: railMinWidth,
                                 selectedIndex: widget.selectedIndex,
                                 onDestinationSelected: _handleDestinationSelected,
                                 // 每个 tab 的图标外包自定义胶囊（icon 与 selectedIcon
@@ -1563,6 +1681,7 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
                                         _CapsuleBounce(
                                           key: _bounceKeys[i],
                                           selected: widget.selectedIndex == i,
+                                          indicatorWidth: railIndicatorWidth,
                                           child: widget.railDestinations[i].icon,
                                         ),
                                       ),
@@ -1571,6 +1690,7 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
                                         _CapsuleBounce(
                                           key: _selectedBounceKeys[i],
                                           selected: widget.selectedIndex == i,
+                                          indicatorWidth: railIndicatorWidth,
                                           child: widget.railDestinations[i].selectedIcon,
                                         ),
                                       ),
@@ -1630,9 +1750,11 @@ class _ResponsiveScaffoldState extends State<ResponsiveScaffold>
             Expanded(child: screenType == ScreenType.expanded
                 ? widget.expandedBody ?? widget.mediumBody ?? widget.body
                 : widget.mediumBody ?? widget.body),
-          ],
+                ],
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -1691,10 +1813,14 @@ class _CapsuleBounce extends StatefulWidget {
     super.key,
     required this.selected,
     required this.child,
+    this.indicatorWidth = BottomChromeDimens.navCapsuleWidth,
   });
 
   final bool selected;
   final Widget child;
+
+  /// 底部导航栏为 64dp；窄横屏 rail 由调用方传 40dp。
+  final double indicatorWidth;
 
   @override
   State<_CapsuleBounce> createState() => _CapsuleBounceState();
@@ -1796,9 +1922,9 @@ class _CapsuleBounceState extends State<_CapsuleBounce>
         context.watch<ThemeProvider>().useBackgroundImage;
     final showCapsule = widget.selected && !useBackgroundImage;
 
-    // 胶囊尺寸与 M3 NavigationIndicator 一致（64×32）
+    // 底部导航栏胶囊为 64×32；仅图标横屏 rail 使用更窄的 40×32。
     return SizedBox(
-      width: BottomChromeDimens.navCapsuleWidth,
+      width: widget.indicatorWidth,
       height: 32,
       child: Stack(
         alignment: Alignment.center,
@@ -1810,7 +1936,7 @@ class _CapsuleBounceState extends State<_CapsuleBounce>
               scaleX: _controller.value,
               alignment: Alignment.center,
               child: Container(
-                width: BottomChromeDimens.navCapsuleWidth,
+                width: widget.indicatorWidth,
                 height: 32,
                 decoration: showCapsule
                     ? ShapeDecoration(

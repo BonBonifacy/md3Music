@@ -29,7 +29,7 @@ MD3Music 是一款基于酷狗音乐 API 的 Flutter 音乐播放器，内置嵌
 
 > **版本说明**：V5 之前的所有版本与分支均已废弃并彻底删除，请勿使用过时版本。最新版请前往 [GitHub Releases](https://github.com/zzyoxml/md3Music/releases)。
 >
-> 公开仓库代码由脚本从上游仓库全量同步（覆盖式）；直接提交到公开仓的改动可能被下次同步覆盖。
+> 公开仓库代码由私有开发仓按白名单导出并覆盖同步；直接提交到公开仓的改动可能被下次同步覆盖。
 >
 > **投屏功能声明**：投屏采用行业标准的通用传输协议（DLNA/AirPlay），仅用于在个人家庭网络内将音乐流转至用户本人合法拥有的播放设备，不涉及对音乐文件的再存储、分发或向公众传播。
 >
@@ -70,10 +70,11 @@ MD3Music 是一款基于酷狗音乐 API 的 Flutter 音乐播放器，内置嵌
 - **视觉效果** — 动态封面、3D 景深封面（全功能版）、流动背景，歌曲/MV 弹幕支持透明度、速度与颜色设置
 - **歌词显示** — Apple Music 风格逐字歌词（KRC/LRC），支持翻译/罗马音、辉光、模糊、动态取色，以及桌面/锁屏/蓝牙歌词与 lyricinfo lyricon词幕 SuperLyric flyme歌词 推送协议
 - **用户中心** — VIP 三签到、多账号管理、听歌等级/排行/识曲、收藏与播放历史、桌面小组件
-- **个性化** — MD3E/AM 双风格、主题色与动态取色、深色模式、自定义壁纸与字体；全局文字及两种播放页歌词颜色独立设置，支持双栏开关（左右各 50%）、悬浮迷你播放器与主页 Tab 管理
-- **设置管理** — 设置项搜索、一键还原默认设置并保留登录状态
-- **Windows 桌面** — 便携版、系统托盘、SMTC 系统媒体控制、桌面歌词、全屏/沉浸式播放页，以及版本检查、镜像下载与便携版更新
-- **车机模式** — 自适应播放面板、左右停靠与底部 dock 避让
+- **个性化** — MD3E/AM 双风格、配色算法与主题色/动态取色、深色模式、自定义壁纸与字体；Android 提供三套桌面图标，全局文字及两种播放页歌词颜色可独立设置
+- **界面布局** — 液态玻璃 UI（Beta）及标准/极致/自定义外观，支持双栏开关、悬浮迷你播放器、主页 Tab 管理与侧边栏宽度调节；手机横屏使用紧凑导航栏，宽度可按平台在默认值附近调整
+- **设置管理** — 设置项搜索、Android 分组震动反馈、Flyme 状态栏歌词字号调节、一键还原默认设置并保留登录状态
+- **Windows 桌面** — 便携版、系统托盘、SMTC 系统媒体控制、桌面歌词、单实例启动、全屏/沉浸式播放页，以及版本检查与便携版更新；提供增量构建的极速便携包入口
+- **车机模式** — 自适应播放面板、左右停靠与底部 dock 避让；支持小米 CarWith / Jovi InCar 歌词显示及跟随车机深浅色
 - **电视端** — 遥控器焦点导航、播放/歌词/评论交互及播放队列操作
 - **AI 代理** — 内置 [MCP 接入](MCP_GUIDE.md)，支持搜索、播放控制与歌词查询，提供只读模式及写操作确认；默认关闭，支持 HTTP / stdio 桥接
 
@@ -112,22 +113,25 @@ MP3/FLAC 默认写入歌名、歌手、专辑、真实曲序/碟号、发行日�
 - **嵌入式 Rust 服务器** — App 启动时通过 `libkugou_server.so`（JNI/MethodChannel）启动本地 tiny\_http 服务器（`127.0.0.1`），所有酷狗 API 请求在本地处理
 - **高性能低资源** — Rust 实现取代旧 Node.js 方案，内存占用更低，启动更快
 - **无需外部服务器** — 用户无需自行搭建 API 服务器
-- **多架构支持** — 支持 armeabi-v7a（32 位）、arm64-v8a（64 位）、x86、x86\_64（模拟器）
+- **多架构支持** — 当前本地打包覆盖 armeabi-v7a、arm64-v8a 与 x86\_64；TV 正式包提供 arm64-v8a / armeabi-v7a，x86 仅保留历史原生库，不在常规发布范围内
 - **本地投屏支持** — 内置局域网 HTTP 服务器（支持 Range 请求），本地音乐也能投屏到 DLNA 设备
 
 ***
 
 ## 🔄 CI/CD
 
-项目配置了 GitHub Actions，推送 `v*` 标签会自动构建并创建 GitHub Release。当前发布包共 **5 个文件：4 个 APK + 1 个 Windows 便携版 ZIP**：
+项目配置了 GitHub Actions，推送 `v*` 标签会自动构建并创建 GitHub Release。当前正式发布包含 **4 个 APK、1 个 Windows 便携版 ZIP**，另附仅供开发者还原崩溃堆栈的 symbols 符号包：
 
 - `MD3Music-<版本>-standard-arm64-v8a.apk`：Android 标准版（64 位）
 - `MD3Music-<版本>-apple-music-arm64-v8a.apk`：Vivo 原子随身听兼容版（64 位）
 - `MD3Music-<版本>-tv-arm64-v8a.apk`：Android TV（64 位）
 - `MD3Music-<版本>-tv-armeabi-v7a.apk`：Android TV（32 位）
 - `md3music-windows-<版本>.zip`：Windows 便携版
+- `MD3Music-<版本>-symbols.zip`：对应 APK 的 Flutter 混淆符号表，普通用户无需下载
 
-例如 v6.0.5 的以上 5 个产物可在[最新 Release](https://github.com/zzyoxml/md3Music/releases/latest)下载。注意：一键入口 `scripts/md3.ps1` 不在公开树；公开树仅保留 `scripts/tasks/android.ps1`、`scripts/tasks/windows.ps1` 和 `scripts/tools/mcp_stdio_bridge.py`。
+截至本次更新，[最新 Release](https://github.com/zzyoxml/md3Music/releases/latest) 为 **v6.4.1**，可下载上述安装包；后续版本以 Release 页面为准。各版本详细变更见 [CHANGELOG.md](CHANGELOG.md)。
+
+注意：私有开发仓的一键入口 `scripts/md3.ps1` 不随公开树导出；公开树保留 `scripts/tasks/android.ps1`、`scripts/tasks/windows.ps1` 和 `scripts/tools/mcp_stdio_bridge.py`。
 
 ***
 
@@ -181,11 +185,12 @@ MP3/FLAC 默认写入歌名、歌手、专辑、真实曲序/碟号、发行日�
 
 - **Flutter SDK** 3.47.0 或更高版本
 - **Dart SDK** 3.12.0 或更高版本
-- **Rust** 1.95.0（由 `rust-toolchain.toml` 与构建脚本固定；标签库 Lofty 0.25.5 的 MSRV 为 1.89，若使用匹配的已提交 `.so` 可跳过重编译）
+- **Rust** 1.95.0（由 `kugou_api_server/rust/rust-toolchain.toml` 与构建脚本固定。标签库 Lofty 0.25.5 的 MSRV 为 1.89，使用匹配的已提交 `.so` 时可跳过 Android Rust 重编译）
 - **Android Studio** / VS Code
-- **Android NDK** 28（用于 Rust 交叉编译）
+- **Android NDK** 28.2.13676358（用于 Rust 交叉编译）
+- **JDK 17**（Android Gradle 构建使用）
 
-已验证构建环境：Flutter 3.47.5、Dart 3.12.x、Android NDK 28。
+上游记录的构建环境为 Flutter 3.50.1、Dart 3.14.0 和 Android NDK 28.2.13676358。此分支的 Android Impeller 工作流固定使用 Flutter 3.47.9（Dart 3.13.7）。Android `compileSdk = 36`、`targetSdk = 35`。
 
 ### 1. 克隆项目
 
@@ -285,7 +290,7 @@ md3Music/
 │   │   ├── src/
 │   │   │   ├── lib.rs          # FFI/JNI 导出符号
 │   │   │   ├── server.rs       # HTTP 服务器：路由分发、CORS、缓存
-│   │   │   ├── modules/        # 160+ 个 API 模块
+│   │   │   ├── modules/        # 50 个模块文件，注册 200+ 条 API 路由
 │   │   │   ├── crypto.rs       # MD5/SHA1/AES/RSA 加密
 │   │   │   ├── request.rs      # 上游转发（ureq）
 │   │   │   └── device.rs       # 设备信息持久化
@@ -372,7 +377,7 @@ md3Music/
 
 ### 添加新 API 模块
 
-在 `kugou_api_server/rust/src/modules/` 下新建 `.rs` 文件，实现对应的 API 端点处理函数，然后在 `server.rs` 中注册路由即可。
+在 `kugou_api_server/rust/src/modules/` 下新建 `.rs` 文件，实现对应的 API 端点处理函数，然后在 `modules/mod.rs` 的 `register()` 中注册路由。改动前请先核对上游接口文档、`MakcRe/KuGouMusicApi` 对应模块与当前 Rust 实现。
 
 ### 调试 API 服务器
 
@@ -406,6 +411,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\tasks\windows.ps1
 ```
 
 脚本会构建 Rust 桌面版 `kugou_server.dll`、Flutter Windows 应用并打包 VC++ 运行库，产物为 `build\windows\md3music-windows-<版本>.zip`。解压后运行 `md3music.exe` 即可。Android 专属功能（如 USB 独占输出、主屏小组件）在 Windows 上不可用，属预期。默认产物不含 3D 封面（`kDepthCoverAvailable` 为 false）；需要时加 `-With3D`，脚本会按固定版本下载 ONNX Runtime 运行时并把深度模型一起打进包里。
+
+私有开发仓还提供 `scripts/md3.ps1 windows-fast`（等价于 `scripts/tasks/windows_fast.ps1`）：复用 Flutter/CMake 增量缓存、按需构建 Rust，输出到 `build\windows-fast`，用于本地快速验证，不替代正式发布包。
 
 **Q: 下一曲频繁切歌提示只能看MV，或者播放只有1min内有声音**
 A: 登录过期或者没有签到成功会员

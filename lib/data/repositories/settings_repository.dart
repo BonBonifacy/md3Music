@@ -37,6 +37,7 @@ class SettingsRepository {
       'ui_display_scale',
       'ui_scale',
       'nav_label_behavior',
+      'rail_width_adjustment',
       'font_source',
       'custom_font_path',
       'custom_text_color',

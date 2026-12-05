@@ -370,6 +370,8 @@ class _LibraryPageState extends State<LibraryPage>
     required bool isLandscape,
     required bool compactHeader,
   }) {
+    // 空库时标题栏已有唯一扫描入口，宽屏 Row 与窄横屏 Column 都不再重复。
+    final showCategoryScan = isLandscape && hasMusic;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -406,7 +408,7 @@ class _LibraryPageState extends State<LibraryPage>
                                 child: _buildCategoryRow(
                                   textTheme,
                                   colorScheme,
-                                  showScan: isLandscape,
+                                  showScan: showCategoryScan,
                                 ),
                               ),
                             ],
@@ -426,7 +428,7 @@ class _LibraryPageState extends State<LibraryPage>
                               _buildCategoryRow(
                                 textTheme,
                                 colorScheme,
-                                showScan: isLandscape,
+                                showScan: showCategoryScan,
                                 centered: !isLandscape,
                               ),
                             ],

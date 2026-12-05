@@ -4276,6 +4276,10 @@ class _SettingsPageState extends State<SettingsPage>
         ),
         // ⑤ 桌面布局：侧栏外壳总开关（默认关，开启后横竖屏皆用）
         _buildGroupLabel('布局与外壳', colorScheme),
+        // search-item: 侧边栏宽度 | 侧栏 导航栏 宽度 dp 手机 平板 车机 Windows 桌面
+        _RailWidthAdjustmentTile(
+          initialValue: context.watch<ThemeProvider>().railWidthAdjustment,
+        ),
         // search: 桌面布局 侧栏 大屏 平板 横屏 双栏 工具栏 desktop
         // value 直读全局判定源 kDesktopModeEnabled（唯一真值），用
         // ValueListenableBuilder 订阅 —— 与下方「悬浮播放器」同一模式。
@@ -8998,6 +9002,60 @@ class _LyricTimeOffsetTileState extends State<_LyricTimeOffsetTile> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 侧边栏宽度增量：0 = 当前平台默认宽度；Android ±50dp，桌面 ±100dp。
+///
+/// 拖动时只重建本行，抬手再写 Provider，避免整页重建导致手势中断。
+class _RailWidthAdjustmentTile extends StatefulWidget {
+  const _RailWidthAdjustmentTile({required this.initialValue});
+
+  final double initialValue;
+
+  @override
+  State<_RailWidthAdjustmentTile> createState() =>
+      _RailWidthAdjustmentTileState();
+}
+
+class _RailWidthAdjustmentTileState extends State<_RailWidthAdjustmentTile> {
+  late double _value = widget.initialValue;
+  bool _dragging = false;
+
+  @override
+  void didUpdateWidget(covariant _RailWidthAdjustmentTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_dragging && widget.initialValue != oldWidget.initialValue) {
+      _value = widget.initialValue;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rounded = _value.round();
+    final min = context.read<ThemeProvider>().minRailWidthAdjustment;
+    final max = context.read<ThemeProvider>().maxRailWidthAdjustment;
+    return SettingsSliderRow(
+      title: '侧边栏宽度',
+      subtitle: '在当前设备默认宽度上调整；0 为默认，范围 ${min.round()}～+${max.round()}dp',
+      value: _value.clamp(min, max),
+      min: min,
+      max: max,
+      divisions: (max - min).round(),
+      label: '${rounded > 0 ? '+' : ''}$rounded dp',
+      slotWidth: kSliderValueSlotDp,
+      icon: Icons.view_sidebar_outlined,
+      onChanged: (value) {
+        _dragging = true;
+        setState(() => _value = value);
+      },
+      onChangeEnd: (value) {
+        _dragging = false;
+        final roundedValue = value.roundToDouble();
+        setState(() => _value = roundedValue);
+        context.read<ThemeProvider>().setRailWidthAdjustment(roundedValue);
+      },
     );
   }
 }
