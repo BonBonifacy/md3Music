@@ -3260,9 +3260,8 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                   child: Builder(
                     builder: (context) {
                       // 封面 / 曲名 / 进度尺 / 播放键共用**同一个内容盒**：左右内衬只按
-                      // 栏宽取一次比例（外层判定好的 `gutter`，此处不再重算），四件都贴
-                      // 这条边线（改造前各吃各的：栏内衬写死 16、曲名按封面边长、
-                      // 播放键按自然宽、尺还额外叠一层控制带的 16，左右边缘根本对不齐）。
+                      // 栏宽取一次比例（外层判定好的 `gutter`，此处不再重算）。曲名与
+                      // 进度尺贴满内容宽；封面在盒内居中，高度不足时按 size 缩小。
                       // 刘海由外层 SafeArea 让出，这里只保留等距内衬；
                       // 纵向居中令上下留白相等。
                       final g = gutter;
@@ -3281,8 +3280,8 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                           builder: (context, _) => LayoutBuilder(
                           builder: (context, constraints) {
                             // 封面正方形边长：宽、高两个方向取小的那个。chrome 取
-                            // 「实际排在曲名下方那几件」的实测预留，预留准了封面边长
-                            // 才等于下面曲名盒的宽度，四件才共用一条左右边线。
+                            // 「实际排在曲名下方那几件」的实测预留，避免封面被 Flexible
+                            // 压成非方形；曲名盒宽度独立取 constraints.maxWidth。
                             final chrome = (bandInLeftPane
                                 ? PlayerWidePane.bandChrome()
                                 : _detachedControls
@@ -3342,9 +3341,9 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                                             CrossAxisAlignment.center,
                                         children: [
                                           Flexible(
-                                            // 封面定正方形且**按 size 收宽**：与下面的曲名盒同宽，
-                                            // 左栏四件（封面/曲名/尺/播放键）才共用同一条左右边线。
-                                            // chrome 预留按实测算，故这里不会被压成非方形。
+                                            // 封面定正方形且**按 size 收宽**，在完整内容盒内居中；
+                                            // 高度不足时可以比下面的曲名盒窄。chrome 预留按实测算，
+                                            // 故这里不会被压成非方形。
                                             child: SizedBox.square(
                                               dimension: size,
                                               // 封面支持向下拖拽原路返回关闭播放器（横屏/pad 与竖屏一致），
@@ -3395,13 +3394,14 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                                                   height: PlayerWidePane.titleGap,
                                                 ),
                                                 // 歌名 / 艺人·专辑：三种横屏形态（手机横屏、平板竖屏、
-                                                // 平板横屏）都固定在封面正下方，**居中**于封面、
-                                                // 宽度取封面布局盒 size 与封面同轴；常驻档再往下就是
-                                                // 进度尺与播放键，整列一起居中。
+                                                // 平板横屏）都固定在封面正下方并居中，宽度取左栏内容宽，
+                                                // 与下方进度尺一致；封面因高度不足缩小时，长歌名仍可
+                                                // 使用整行，不被封面边长卡住。常驻档再往下就是进度尺与
+                                                // 播放键，整列一起居中。
                                                 // Zen 与传输簇同源淡出：曲名/艺人·专辑也是 chrome，
                                                 // 留在屏幕上会与「只剩封面与歌词」的 Zen 语义冲突。
                                                 SizedBox(
-                                                  width: size,
+                                                  width: constraints.maxWidth,
                                                   child: _buildTitleBlockMorph(
                                                     playerProvider,
                                                     currentSong,
@@ -3656,8 +3656,8 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                   child: Builder(
                     builder: (context) {
                       // 封面 + 曲名 +（常驻档的尺与播放键）共用同一个内容盒，
-                      // **水平居中**于左栏：内衬直接用外层判定好的 `gutter`，
-                      // 四件贴同一条左右边线（口径与 _buildLandscapeLayout 完全一致）。
+                      // 内衬直接用外层判定好的 `gutter`。曲名与尺贴满内容宽，
+                      // 封面在盒内居中缩小（口径与 _buildLandscapeLayout 完全一致）。
                       // 刘海由外层 SafeArea 让出，这里只保留等距的内边距；
                       // 纵向居中令上下留白相等。
                       final g = gutter;
@@ -3734,7 +3734,7 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                                         children: [
                                           Flexible(
                                             // 与 _buildLandscapeLayout 同口径：封面按 maxSize 定
-                                            // 正方形，与曲名/尺/播放键共用一条左右边线。
+                                            // 正方形并居中，不限制曲名/进度尺的内容宽。
                                             child: SizedBox.square(
                                               dimension: maxSize,
                                               // 封面支持向下拖拽原路返回关闭播放器（横屏/pad 与竖屏一致），
@@ -3781,13 +3781,14 @@ class _AmStyleFullPlayerState extends State<AmStyleFullPlayer>
                                                 const SizedBox(
                                                   height: PlayerWidePane.titleGap,
                                                 ),
-                                                // 歌名 / 艺人·专辑：固定在封面正下方（三种横屏形态一致），
-                                                // **居中**于封面、宽度取封面布局盒 maxSize 与封面同轴；
+                                                // 歌名 / 艺人·专辑：固定在封面正下方（三种横屏形态一致）
+                                                // 并居中，宽度取左栏内容宽，与下方进度尺一致；封面因高度
+                                                // 不足缩小时，长歌名仍可使用整行，不被封面边长卡住。
                                                 // 常驻档再往下就是控制带，整列一起居中。
                                                 // Zen 与传输簇同源淡出：曲名/艺人·专辑也是 chrome，
                                                 // 留在屏幕上会与「只剩封面与歌词」的 Zen 语义冲突。
                                                 SizedBox(
-                                                  width: maxSize,
+                                                  width: constraints.maxWidth,
                                                   child: _buildTitleBlockMorph(
                                                     playerProvider,
                                                     currentSong,

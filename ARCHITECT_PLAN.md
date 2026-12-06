@@ -64,6 +64,18 @@ Ready。使用已确认的上游引用和内容基线完成同步。旧 [下载�
 | AC-12 | 核对构建与文档 | README 区分上游验证环境与 fork 的 Impeller 版本，相关 Flutter 回归及 PowerShell、Android 样式文件检查通过。 |
 | AC-13 | 推进 fork 并触发 Android 构建 | 远端分支头和 Android Impeller Build 运行使用同一提交。 |
 
+### 2026-12-06 续同步
+
+状态为 Ready。以上一轮公开快照 `85d695d5` 为内容基线，将 `5410c892` 合入本地与远端一致的 `57dc9538`。三方预演无冲突，涉及桌面图标和两种播放页的横屏布局。
+
+首轮横屏测试有 4 项断言失败。上游允许封面按高度缩放，旧断言仍要求封面与进度尺同宽。顶栏断言按 4:6 计算内衬，当前默认采用 1:1。更新既有测试，继续验证封面正方形及水平居中、曲名与进度尺等宽，以及顶栏与实测左栏共享比例内衬。
+
+| 编号 | 场景 | 可观察结果 |
+| --- | --- | --- |
+| AC-14 | 同步 Android 桌面图标 | `AppIconService.variants`、`MainActivity.ICON_ALIASES`、Manifest 和图标资源对应。既有模式键继续可读。 |
+| AC-15 | 同步横屏播放器并保留 fork 入口 | 两种播放页保留 `DownloadSongAction`，设置打开 `openDownloads`，相关验证通过。 |
+| AC-16 | 发布并触发构建 | 合并的父提交是 `57dc9538` 与 `5410c892`，远端分支与 Android Impeller Build 使用同一 SHA。 |
+
 ## ⚙️ Pre-requisites & Hidden Dependencies
 
 ### 环境与依赖
@@ -86,6 +98,8 @@ Ready。使用已确认的上游引用和内容基线完成同步。旧 [下载�
 本轮 `pubspec.yaml` 增加 `assets/icon-contributions/` 资源目录，依赖版本继续使用已有锁文件和 Flutter 3.47.9。远端分支使用 GitHub 连接按预期旧 SHA 快进，分支移动前先核对 Git 文件树。
 
 12 月 5 日的验证使用仓库根目录、PowerShell 和已缓存的 Flutter 3.47.9（Dart 3.13.7）。README 的 Rust 版本由 `kugou_api_server/rust/rust-toolchain.toml` 和 `build_desktop.ps1` 确认。Windows 玻璃效果涉及首屏就绪和空闲计时，使用 `glass_layer_startup_test.dart` 验证启用与超时路径。
+
+12 月 6 日沿用 Flutter 3.47.9 和现有锁文件。本轮图标模式从 `SettingsRepository` 读取，通过 `com.md3music.md3music/app_icon` 调用 Android 的别名切换。图标测试覆盖模式、预览资源和别名的对应关系，Android 构建验证资源打包。
 
 ## 🗺️ Step-by-Step Execution Roadmap
 
@@ -143,13 +157,27 @@ Ready。使用已确认的上游引用和内容基线完成同步。旧 [下载�
 
 - [x] S13 合并 `85d695d` 并在 `README.md` 记录 fork 的实际构建版本，满足 AC-11、AC-12。
 - [x] S14 验证横屏导航栏、Windows 玻璃启动、设置与下载入口，满足 AC-12。
-- [ ] S15 推进 fork 远端并核对 `Android Impeller Build` 的提交，满足 AC-13。
+- [x] S15 推进 fork 远端并核对 `Android Impeller Build` 的提交，满足 AC-13。
 
 | 步骤 | 依赖 | 文件或符号 | 实施要点与契约 | 完成条件 | 验证编号 |
 | --- | --- | --- | --- | --- | --- |
 | S13 | 已获取快照 | 合并树、`README.md` | 保留下载说明，记录上游与 fork 的工具链版本 | 无冲突标记，父提交与预期一致 | V12 |
 | S14 | S13 | `ResponsiveScaffold`、`glass_mode.dart`、`SettingsPage`、`windows.ps1` | 使用项目回归和语法检查 | 静态分析、相关测试与脚本检查通过 | V13 |
 | S15 | S14 | 远端分支与 Impeller 工作流 | 快进更新并查询运行记录 | 分支头和运行 SHA 一致 | V14 |
+
+### 2026-12-06 合并与验证
+
+进入条件为快照和 fork 版本已确认。退出条件为合并树通过相关验证，且构建运行关联本轮提交。
+
+- [x] S16 将 `5410c892` 的自动合并树应用到 fork，满足 AC-14、AC-15。
+- [x] S17 运行图标、横屏播放器、设置和下载回归，满足 AC-14、AC-15。
+- [ ] S18 快进远端 `rust-local-force-fork` 并核对工作流 SHA，满足 AC-16。
+
+| 步骤 | 依赖 | 文件或符号 | 实施要点与契约 | 完成条件 | 验证编号 |
+| --- | --- | --- | --- | --- | --- |
+| S16 | 已获取快照 | Git 合并树 | 以 `85d695d5` 为内容基线并保留两方父提交 | 树与预演及经验证的修改一致 | V15 |
+| S17 | S16 | `AppIconService`、`FullPlayer`、`AmStyleFullPlayer`、`SettingsPage` | 验证图标映射、横屏交互及下载入口 | 静态分析、XML 和相关测试通过 | V16 |
+| S18 | S17 | fork 远端和 Impeller 工作流 | 按原分支头确认快进，查 push 运行 | 远端分支与运行关联同一提交 | V17 |
 
 ## 🧪 Verification & Testing Strategy
 
@@ -208,10 +236,24 @@ flutter test --no-pub --reporter expanded test/core/utils/local_lyric_loader_tes
 | --- | --- | --- | --- | --- | --- |
 | V12 | S13 / AC-11、AC-12 | 合并基线与 README | 根目录检查合并树和两个父提交，运行 `git diff --check` | 消除 README 冲突，发布的合并树一致 | README 已按分支工具链解决，差异检查通过 |
 | V13 | S14 / AC-12 | 回归和构建文件 | 根目录用 Flutter 3.47.9 执行下方命令。用 PowerShell Parser 检查 `scripts/tasks/windows.ps1`，并解析 `res/values-v27` 和 `res/values-night-v27` 的样式 XML | 分析无错误，回归和语法检查通过 | 通过。全量分析 0 错误、49 个警告，测试文件分析无问题。修正扫描开关选择器后 53 项回归通过，PowerShell 和两份 XML 均有效 |
-| V14 | S15 / AC-13 | 远端与构建触发 | 获取远端头并按合并 SHA 查询 push 运行 | 分支和构建 SHA 一致 | 待查 [GitHub Actions 运行记录](https://github.com/BonBonifacy/md3Music/actions/workflows/build-android-impeller.yml?query=branch%3Arust-local-force-fork) |
+| V14 | S15 / AC-13 | 远端与构建触发 | 获取远端头并按合并 SHA 查询 push 运行 | 分支和构建 SHA 一致 | 通过，`57dc9538` 的 [Android Impeller Build #8](https://github.com/BonBonifacy/md3Music/actions/runs/47495304874) 已成功完成 |
 
 ```powershell
 flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
 flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings test/modules/library/library_header_layout_test.dart
 flutter test --no-pub --reporter expanded --concurrency=4 test/core/glass/glass_layer_startup_test.dart test/core/layout/responsive_layout_car_breakpoint_test.dart test/modules/library/library_header_layout_test.dart test/providers/theme_provider_nav_label_behavior_test.dart test/modules/settings/settings_navigation_test.dart test/modules/settings/settings_transition_test.dart test/modules/download/download_page_test.dart
+```
+
+### 2026-12-06 验证矩阵
+
+| 验证编号 | 对应步骤与验收项 | 场景或风险 | 工作目录与命令或操作 | 预期结果 | 状态与证据 |
+| --- | --- | --- | --- | --- | --- |
+| V15 | S16 / AC-14、AC-15 | 合并与 fork 入口 | 根目录执行 `git diff --check`，核对预演树、合并父提交和下载入口 | 两个父提交正确，下载入口可编译 | 预演无冲突，差异检查及下载入口核对通过 |
+| V16 | S17 / AC-14、AC-15 | 图标资源、横屏操作、设置和下载 | 根目录使用 Flutter 3.47.9 执行下方检查，并解析 AndroidManifest 与新增的图标 XML | 图标对应、静态分析无错误，相关测试通过 | 通过。更新横屏断言后复测 93 项通过。全量分析 0 错误、49 个警告，测试文件单独分析无问题，三份 XML 均可解析 |
+| V17 | S18 / AC-16 | 远端和构建 | 查分支头，按 SHA 核对 Actions push 运行 | 构建 SHA 与分支头一致 | 待查 [GitHub Actions 运行记录](https://github.com/BonBonifacy/md3Music/actions/workflows/build-android-impeller.yml?query=branch%3Arust-local-force-fork) |
+
+```powershell
+flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+flutter test --no-pub --reporter expanded --concurrency=4 test/core/services/app_icon_service_test.dart test/widgets/full_player_landscape_controls_test.dart test/modules/settings/settings_navigation_test.dart test/modules/settings/settings_transition_test.dart test/modules/download/download_page_test.dart
+flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings test/widgets/full_player_landscape_controls_test.dart
 ```

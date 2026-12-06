@@ -912,9 +912,8 @@ void main() {
             greaterThan(seek.bottom - 1),
             reason: '播放键落在尺的再下方，实测 ${transport.top} vs 尺底 ${seek.bottom}',
           );
-          // 四件共用同一条左右边线（1280×800 下封面由宽度封顶，与尺/播放键同宽）
+          // 曲名与进度尺共用内容宽，封面按可用高度缩放并水平居中。
           for (final (label, rect) in <(String, Rect)>[
-            ('封面', cover),
             ('曲名', title),
             ('进度尺', seek),
           ]) {
@@ -930,6 +929,21 @@ void main() {
                   '${paneRight - gutter}',
             );
           }
+          expect(
+            cover.width,
+            closeTo(cover.height, 1),
+            reason: '封面应保持正方形',
+          );
+          expect(
+            cover.center.dx,
+            closeTo(title.center.dx, 1),
+            reason: '封面与曲名应同轴',
+          );
+          expect(
+            cover.width,
+            lessThanOrEqualTo(title.width + 1),
+            reason: '封面应放在内容宽内',
+          );
           // 播放键那一簇：三按钮本体是定宽居中的，只能保证不越出内衬盒
           expect(
             transport.left,
@@ -953,10 +967,9 @@ void main() {
     });
 
     // 手机横屏（800×360）是这档最常遇到的形态，也是封面最先被高度卡住的一档：
-    // 左栏装得下「曲名 + 尺 + 播放键」，于是四件共用同一条比例内衬，而封面边长
-    // 必须仍然等于曲名盒宽度 —— 预留值一旦小于实测 chrome，`Flexible` 就会把封面
-    // 再压一截，封面与曲名的左右边缘又对不齐（改造前实测 147 vs 120）。
-    testWidgets('$name 常驻档（手机横屏）：尺落在曲名与播放键之间，封面与曲名同宽', (
+    // 左栏装得下「曲名 + 尺 + 播放键」，封面会因高度不足而缩小；曲名盒仍须占满
+    // 左栏内容宽，与进度尺左右对齐，不能跟着封面一起变窄。
+    testWidgets('$name 常驻档（手机横屏）：尺落在曲名与播放键之间，曲名与尺同宽', (
       tester,
     ) async {
       await _runPlayerTest(
@@ -981,9 +994,24 @@ void main() {
           expect(transport.top, greaterThan(seek.bottom - 1), reason: '尺 → 播放键');
           expect(
             cover.width,
-            closeTo(title.width, 1),
-            reason: '封面边长必须等于曲名盒宽，否则两者左右边缘对不齐。'
+            lessThan(title.width),
+            reason: '封面受高度约束缩小后，曲名仍应使用左栏整行宽度。'
                 '实测封面 $cover / 曲名 $title',
+          );
+          expect(
+            title.left,
+            closeTo(gutter, 1),
+            reason: '曲名左缘与进度尺共用左栏比例内衬 $gutter，实测 ${title.left}',
+          );
+          expect(
+            title.right,
+            closeTo(paneRight - gutter, 1),
+            reason: '曲名右缘与进度尺对齐，实测 ${title.right} vs ${paneRight - gutter}',
+          );
+          expect(
+            title.center.dx,
+            closeTo(cover.center.dx, 1),
+            reason: '标题加宽后仍与封面保持同一水平中心',
           );
           expect(
             seek.left,
@@ -1036,9 +1064,7 @@ void main() {
       );
     });
 
-    // 横屏顶栏尾部胶囊（含 ⋯）贴的是**页面比例内衬**，不再是写死的 8+2=10：
-    // 左栏封面/曲名/进度尺都按 PlayerWidePane.gutter 对齐，胶囊若还贴旧的 10，
-    // 右上角就会比整页边距更靠边，看着像被挤出去的一块。
+    // 横屏顶栏尾部胶囊与左栏使用同一比例内衬，按实际分栏宽度计算。
     testWidgets('$name 横屏顶栏尾部胶囊与左栏共用比例内衬', (tester) async {
       await _runPlayerTest(
         tester,
@@ -1047,17 +1073,13 @@ void main() {
         detachedControlsEnabled: false,
         body: (player) async {
           final capsule = tester.getRect(find.byType(TopBarTrailingCapsule));
-          final gutter = PlayerWidePane.gutter(800 * 4 / 10);
+          final paneRight = tester.getRect(find.byType(PlayerTabPager)).left;
+          final gutter = PlayerWidePane.gutter(paneRight);
           final inset = 800 - capsule.right;
           expect(
             inset,
-            greaterThan(14),
-            reason: '胶囊右缘不得再贴写死的 10dp（实测 inset $inset，gutter $gutter）',
-          );
-          expect(
-            inset,
-            lessThanOrEqualTo(gutter + 2.5),
-            reason: '胶囊右缘应落在比例内衬附近（实测 inset $inset vs gutter $gutter）',
+            closeTo(gutter, 1),
+            reason: '胶囊右缘应与左栏比例内衬对齐（实测 $inset，内衬 $gutter）',
           );
           expect(capsule.top, lessThan(80), reason: '胶囊仍留在顶栏那条水平线上');
         },

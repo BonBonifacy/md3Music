@@ -35836,3 +35836,21 @@ committer zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796447113 +0800
 data 51
 docs: 更新 README.md 说明内容与构建信息
 from :3309
+commit refs/heads/rust-local-force
+mark :3311
+author zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796453541 +0800
+committer zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796453541 +0800
+data 230
+fix(player): 横屏标题改用左栏内容宽
+
+封面因高度不足缩小时，歌名和歌手不再受封面边长限制，与进度条共用左右边界；MD3/AM 的手机横屏和平板布局统一，并更新回归测试。
+from :3310
+commit refs/heads/rust-local-force
+mark :3312
+author zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796461312 +0800
+committer zzyoxml <137420502+zzyoxml@users.noreply.github.com> 1796461312 +0800
+data 260
+feat(settings): 扩充桌面图标并标注素材来源
+
+新增深色音符图标及 Android 13+ 单色层，统一图标目录与原生 alias 映射；恢复单列图标选择列表，逐项展示 GitHub 来源，并对未知已存模式回退默认图标。
+from :3311
