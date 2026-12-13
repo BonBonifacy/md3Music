@@ -1,6 +1,6 @@
 name: Android Impeller Build
 
-# 独立构建 fork 分支，不修改原有 Skia 发布/CI 工作流。
+# Build the fork lite APK independently. Upstream lite also uses Impeller, while TV uses Skia.
 on:
   push:
     branches: [rust-local-force-fork]
