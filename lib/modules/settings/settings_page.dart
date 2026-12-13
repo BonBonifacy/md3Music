@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:dpad/dpad.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide RoundedPolygon, CornerRounding;
 import 'package:flutter/services.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -20,7 +20,10 @@ import '../../core/services/usb_audio_service.dart';
 import '../../core/services/accompany/accompany_source.dart';
 import '../../core/services/stem_separation_service.dart';
 import '../../core/services/windows_app_lifecycle.dart';
+import '../../core/services/windows_window_controls.dart';
 
+import '../../core/a11y/a11y_slider.dart';
+import '../../core/a11y/semantic_slider.dart';
 import '../../core/build_flags.dart';
 import '../../core/platform_capabilities.dart';
 import '../../core/layout/page_title_alignment.dart';
@@ -59,7 +62,6 @@ import '../../core/glass/glass_style.dart';
 import '../../widgets/glass/glass_controls.dart';
 import '../../widgets/glass/glass_dialog.dart';
 import '../../widgets/glass/glass_sheet.dart';
-import '../../widgets/glass/glass_top_mask.dart';
 import '../../widgets/glass_floating_header.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
 // prism 只用于玻璃质量档枚举（与 material_ui 大量重名，必须前缀导入）。
@@ -264,6 +266,8 @@ class _SettingsPageState extends State<SettingsPage>
   // 平衡行换行：AM / MD 各一套独立偏好（key 不同，互不影响）
   bool _lyricLineBalanceAm = false;
   bool _lyricLineBalanceMd3 = false;
+  // 中英文自动间距（P2-3）：当前仅 AM 歌词接入
+  bool _lyricAutoSpaceAm = true;
   // 副行（翻译 / 罗马音）显示范围：AM 与 MD3 两张播放页共用同一份偏好
   LyricAuxScope _lyricAuxScope = LyricAuxScope.currentLine;
   // 屏蔽歌词作者信息（参考 EchoMusic 歌词过滤）：开启后播放页/桌面歌词等
@@ -437,6 +441,8 @@ class _SettingsPageState extends State<SettingsPage>
       AudioFocusInterruptionMode.keepPlaying;
   // MiniPlayer 滑动切歌开关（默认开启）
   bool _miniPlayerSwipeSwitch = true;
+  // 播放页封面滑动切歌开关（默认开启）：全屏播放器左右滑动封面切上一首/下一首
+  bool _coverSwipeSwitch = true;
   // 收藏歌单按「最近点击」排序（默认关闭）
   bool _sortCollectedByLatestClick = false;
   // 「关闭本地音乐评论区」开关（默认开启）：开启后本地歌曲不显示评论 tab，
@@ -460,6 +466,9 @@ class _SettingsPageState extends State<SettingsPage>
   bool _playlistAlphabetIndexBar = false;
   // 歌单封面连贯过渡（列表卡片封面飞向详情页头）总开关：默认开启
   bool _playlistCoverTransition = true;
+  // Windows「窗口关闭行为」：true = 缩到状态栏（隐藏窗口到托盘），
+  // false = 直接退出（点关闭按钮即走完整退出序列）。仅 Windows 显示。
+  bool _windowsCloseToTray = true;
   // 悬浮播放器的进度指示（沿胶囊内缘包边一圈）：默认开启
   bool _secondaryPlayerProgress = true;
   double _secondaryPlayerOpacity = 1.0;
@@ -953,6 +962,8 @@ class _SettingsPageState extends State<SettingsPage>
     final musicHapticsScope = await _settingsRepository.getMusicHapticsScope();
     final miniPlayerSwipeSwitch = await _settingsRepository
         .getMiniPlayerSwipeSwitchEnabled();
+    final coverSwipeSwitch = await _settingsRepository
+        .getCoverSwipeSwitchEnabled();
     final sortCollectedByLatestClick = await _settingsRepository
         .getSortCollectedByLatestClick();
     final uploadListeningDuration = await _settingsRepository
@@ -1021,6 +1032,8 @@ class _SettingsPageState extends State<SettingsPage>
         .getSecondaryPlayerOnPrimary();
     final hideNavBarOnSecondary = await _settingsRepository
         .getHideNavBarOnSecondaryPages();
+    final windowsCloseToTray = await _settingsRepository
+        .getWindowsCloseToTrayEnabled();
     final viperMasterEnabled = await _settingsRepository
         .getViperMasterEnabled();
     final viperTapeQualityEnabled = await _settingsRepository
@@ -1060,6 +1073,7 @@ class _SettingsPageState extends State<SettingsPage>
       kSecondaryPlayerOpacity.value = secondaryPlayerOpacity;
       _secondaryPlayerOnPrimary = secondaryPlayerOnPrimary;
       _hideNavBarOnSecondary = hideNavBarOnSecondary;
+      _windowsCloseToTray = windowsCloseToTray;
       _useDynamicColor = useDynamicColor;
       _useCoverSeedColor = useCoverSeedColor;
       _useAmStylePlayer = useAmStylePlayer;
@@ -1089,6 +1103,7 @@ class _SettingsPageState extends State<SettingsPage>
       _lyricFillStyle = LyricPreferences.instance.fillStyle;
       _lyricLineBalanceAm = LyricPreferences.instance.lineBalance;
       _lyricLineBalanceMd3 = Md3LyricPreferences.instance.lineBalance;
+      _lyricAutoSpaceAm = LyricPreferences.instance.autoSpace;
       _hideLyricCredits = LyricPreferences.instance.hideLyricCredits;
       _lyricCreditPattern = LyricPreferences.instance.creditPattern;
       _lyricAuxScope = LyricPreferences.instance.auxScope;
@@ -1170,6 +1185,7 @@ class _SettingsPageState extends State<SettingsPage>
       _musicHapticsOffset = musicHapticsOffset;
       _musicHapticsScope = musicHapticsScope;
       _miniPlayerSwipeSwitch = miniPlayerSwipeSwitch;
+      _coverSwipeSwitch = coverSwipeSwitch;
       _sortCollectedByLatestClick = sortCollectedByLatestClick;
     });
     // 同步到全局开关，让已挂载的 MiniPlayer 实例实时响应
@@ -1433,13 +1449,16 @@ class _SettingsPageState extends State<SettingsPage>
         // 液态玻璃：顶栏浮在内容之上，alpha 渐变遮罩平滑渐隐；
         // body 从 y=0 起，顶部内衬见 _buildSinglePaneBody / _buildTwoPaneBody。
         extendBodyBehindAppBar: glassAppBarFloats(),
-        appBar: AppBar(
+        appBar: glassAppBar(
+          context,
           // 玻璃模式：总览页的返回键也走正圆玻璃（此前交给 Material 自动
           // leading，是一枚裸图标，既不是圆形也不在玻璃体系内）。
           leading: level == SettingsLevel.overview
               ? glassBackLeading(context)
               : AppIconButton(
                   icon: const Icon(Icons.arrow_back),
+                  // a11y: 设置二级页的返回按钮缺名字，读屏只会念「按钮」。
+                  tooltip: '返回',
                   onPressed: level == SettingsLevel.subpage
                       ? _closeSubpage
                       : _closeSection,
@@ -1454,7 +1473,7 @@ class _SettingsPageState extends State<SettingsPage>
             if (!kDesktopModeEnabled.value &&
                 !kTvBuild &&
                 level != SettingsLevel.overview)
-              IconButton(
+              AppIconButton(
                 icon: const Icon(Icons.search),
                 tooltip: '搜索设置',
                 onPressed: _jumpToSearch,
@@ -1467,12 +1486,6 @@ class _SettingsPageState extends State<SettingsPage>
               onPressed: () => openDownloads(context),
             ),
           ],
-          // 玻璃态栏体透明 + alpha 遮罩（与听书页同款，关掉 elevation 边界）；
-          // 非玻璃态保持原 AppBar 默认栏体，逐像素不变。
-          backgroundColor: glassAppBarFloats() ? Colors.transparent : null,
-          scrolledUnderElevation: 0,
-          surfaceTintColor: Colors.transparent,
-          flexibleSpace: glassAppBarFloats() ? const GlassTopMask() : null,
           // 统一对齐规则：设置页内部的一/二/三级页面一律居中；
           // 总览页则按「是否为底部导航栏可直达的一级页面」判定
           centerTitle:
@@ -2393,6 +2406,8 @@ class _SettingsPageState extends State<SettingsPage>
             ? null
             : AppIconButton(
                 icon: const Icon(Icons.close),
+                // a11y: 清空搜索框的图标缺名字。
+                tooltip: '清除搜索',
                 onPressed: () {
                   _searchController.clear();
                   setState(() => _searchQuery = '');
@@ -3247,7 +3262,8 @@ class _SettingsPageState extends State<SettingsPage>
                           .read<CarModeProvider>()
                           .setPanelRatio(value / 100),
                     )
-                  : M3ESlider(
+                  : A11ySlider(
+                    semanticLabel: '车机面板尺寸占比',
                       decoration: const M3ESliderDecoration(
                         // 显式给 hapticConfig：M3ESlider 在 divisions == null 时默认取
                         // M3EHapticConfig.continuous()（10ms 最小间隔 + 2% 阈值），
@@ -3319,7 +3335,8 @@ class _SettingsPageState extends State<SettingsPage>
                                   .read<CarModeProvider>()
                                   .setDockClearance(value),
                             )
-                          : M3ESlider(
+                          : A11ySlider(
+                            semanticLabel: '车机 Dock 避让高度',
                               decoration: const M3ESliderDecoration(
                                 haptic: M3EHapticFeedback.medium,
                                 hapticConfig: M3EHapticConfig.discrete(),
@@ -4407,7 +4424,8 @@ class _SettingsPageState extends State<SettingsPage>
                                   ? _setSecondaryPlayerOpacity
                                   : null,
                             )
-                          : M3ESlider(
+                          : A11ySlider(
+                            semanticLabel: '悬浮播放器透明度',
                               value: _secondaryPlayerOpacity,
                               min: 0.2,
                               max: 1.0,
@@ -4435,6 +4453,40 @@ class _SettingsPageState extends State<SettingsPage>
             ],
           ),
         ),
+        // Windows「窗口关闭行为」：缩到状态栏 / 直接退出二选一（仅 Windows 显示）。
+        // 「缩到状态栏」= 隐藏窗口到托盘、进程常驻（升级前行为，默认）；
+        // 「直接退出」= 点关闭按钮即走托盘菜单「退出」同一握手（停播放落盘 →
+        // 停本地服务 → 进程退出）。切换即时生效，无需重启。
+        if (Platform.isWindows) ...[
+          _buildGroupLabel('窗口关闭行为', colorScheme),
+          // search-item: 缩到状态栏 | 窗口关闭行为 关闭按钮 缩到托盘 状态栏 最小化 后台常驻
+          // search-item: 直接退出 | 窗口关闭行为 关闭按钮 直接退出 退出应用 关闭应用
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            child: M3EToggleButtonGroup(
+              actions: const [
+                M3EToggleButtonGroupAction(
+                  label: Text('缩到状态栏'),
+                  icon: Icon(Icons.minimize),
+                ),
+                M3EToggleButtonGroupAction(
+                  label: Text('直接退出'),
+                  icon: Icon(Icons.power_settings_new),
+                ),
+              ],
+              selectedIndex: _windowsCloseToTray ? 0 : 1,
+              onSelectedIndexChanged: (index) {
+                if (index == null) return;
+                final toTray = index == 0;
+                setState(() => _windowsCloseToTray = toTray);
+                // 持久化 + 即时下发原生（WM_CLOSE 分支按此值分流）。
+                // ignore: discarded_futures
+                _settingsRepository.setWindowsCloseToTrayEnabled(toTray);
+                WindowsWindowControls.setCloseToTray(toTray);
+              },
+            ),
+          ),
+        ],
         // ⑦ 预测性返回手势：系统返回手势期间预览上一页（仅 Android 14+ 手势导航生效）
         //桌面端（Windows/macOS/Linux）没有 Android 的系统返回手势导航，
         // 该开关永远不生效，整块隐藏而不是显示"仅 Android 支持"的死开关。
@@ -4582,7 +4634,8 @@ class _SettingsPageState extends State<SettingsPage>
                         onChanged: (v) => setState(() => _backgroundBlur = v),
                         onChangeEnd: (v) => themeProvider.setBackgroundBlur(v),
                       )
-                    : M3ESlider(
+                    : A11ySlider(
+                      semanticLabel: '界面背景模糊',
                         value: _backgroundBlur,
                         min: 0,
                         max: 30,
@@ -4634,7 +4687,8 @@ class _SettingsPageState extends State<SettingsPage>
                           themeProvider.setBackgroundOpacity(v);
                         },
                       )
-                    : M3ESlider(
+                    : A11ySlider(
+                      semanticLabel: '界面背景透明度',
                         value: _backgroundOpacity,
                         min: 0.2,
                         max: 1.0,
@@ -4722,7 +4776,8 @@ class _SettingsPageState extends State<SettingsPage>
                               onChangeEnd: (v) =>
                                   themeProvider.setTextShadowBlur(v),
                             )
-                          : M3ESlider(
+                          : A11ySlider(
+                            semanticLabel: '文字阴影模糊',
                               value: _textShadowBlur,
                               min: AppTheme.minTextShadowBlur,
                               max: AppTheme.maxTextShadowBlur,
@@ -4735,7 +4790,8 @@ class _SettingsPageState extends State<SettingsPage>
                               onChangeEnd: (v) =>
                                   themeProvider.setTextShadowBlur(v),
                             ))
-                    : M3ESlider(
+                    : A11ySlider(
+                      semanticLabel: '文字阴影模糊',
                         value: _textShadowBlur,
                         min: AppTheme.minTextShadowBlur,
                         max: AppTheme.maxTextShadowBlur,
@@ -4996,7 +5052,8 @@ class _SettingsPageState extends State<SettingsPage>
                               onChangeEnd: (value) =>
                                   _persistWidePaneMargin(),
                             )
-                          : M3ESlider(
+                          : A11ySlider(
+                            semanticLabel: '宽屏边距',
                               decoration: const M3ESliderDecoration(
                                 haptic: M3EHapticFeedback.medium,
                                 // 显式给 hapticConfig：M3ESlider 在 divisions == null
@@ -5219,7 +5276,8 @@ class _SettingsPageState extends State<SettingsPage>
                     );
                   },
                 )
-              : M3ESlider(
+              : A11ySlider(
+                semanticLabel: '封面阴影强度',
                   decoration: const M3ESliderDecoration(
                     haptic: M3EHapticFeedback.medium,
                     hapticConfig: M3EHapticConfig.discrete(),
@@ -5268,7 +5326,8 @@ class _SettingsPageState extends State<SettingsPage>
                         );
                       },
                     )
-                  : M3ESlider(
+                  : A11ySlider(
+                    semanticLabel: '3D 封面强度',
                       decoration: const M3ESliderDecoration(
                         haptic: M3EHapticFeedback.medium,
                         hapticConfig: M3EHapticConfig.discrete(),
@@ -5558,6 +5617,21 @@ class _SettingsPageState extends State<SettingsPage>
                   Md3LyricPreferences.instance.setLineBalance(v);
                 },
         ),
+        // 中英文自动间距（P2-3）：CJK 与拉丁/数字之间插入全角间距，
+        // 让「我 love 你」这类混排行有 AM 式呼吸感。不改源歌词文本。
+        // 仅 AM 歌词支持（MD3 歌词走另一套换行实现，本项未接入）。
+        // search: 自动间距 自动空格 中英 混排 间距 排版
+        AppSwitchTile(
+          title: const Text('中英文自动间距（Apple 风格）'),
+          subtitle: const Text('中英文混排时自动留出间隔，不修改歌词原文'),
+          value: _lyricAutoSpaceAm,
+          onChanged: _useAmStylePlayer
+              ? (v) {
+                  setState(() => _lyricAutoSpaceAm = v);
+                  LyricPreferences.instance.setAutoSpace(v);
+                }
+              : null,
+        ),
         // 歌词省电模式：AM 播放器歌词界面锁定 60fps，上下滑动歌词时临时解锁。
         // 排在特效末尾：它是上面几项高功耗特效的性能兜底。
         // search: 省电 限帧
@@ -5680,7 +5754,8 @@ class _SettingsPageState extends State<SettingsPage>
                       context.read<ThemeProvider>().setAmPlayerBlur(v);
                     },
                   )
-                : M3ESlider(
+                : A11ySlider(
+                  semanticLabel: '播放页背景模糊',
                     // 控件统一用 md3e_core 的无节点 M3ESlider（不传 divisions）。
                     // 显式给 hapticConfig：divisions == null 时 M3ESlider 默认取
                     // continuous（10ms 间隔 + 2% 阈值），拖动会以最高约 100 次/秒
@@ -5811,7 +5886,8 @@ class _SettingsPageState extends State<SettingsPage>
                           MusicHapticsService.instance.setOffset(ms);
                         },
                       )
-                    : M3ESlider(
+                    : A11ySlider(
+                      semanticLabel: '节奏偏移',
                         decoration: kFreeSliderDecoration,
                         value: _musicHapticsOffset.toDouble(),
                         min: 0,
@@ -6909,7 +6985,8 @@ class _SettingsPageState extends State<SettingsPage>
               leading:
                   Icon(Icons.speed_outlined, color: colorScheme.primary),
               title: const Text('弹幕速度'),
-              subtitle: M3ESlider(
+              subtitle: A11ySlider(
+                semanticLabel: 'MV 弹幕速度',
                 decoration: const M3ESliderDecoration(
                   haptic: M3EHapticFeedback.medium,
                 ),
@@ -6970,7 +7047,8 @@ class _SettingsPageState extends State<SettingsPage>
                     leading: Icon(Icons.speed_outlined,
                         color: colorScheme.primary),
                     title: const Text('弹幕速度'),
-                    subtitle: M3ESlider(
+                    subtitle: A11ySlider(
+                      semanticLabel: '弹幕速度',
                       decoration: const M3ESliderDecoration(
                         haptic: M3EHapticFeedback.medium,
                       ),
@@ -6995,7 +7073,8 @@ class _SettingsPageState extends State<SettingsPage>
                     leading: Icon(Icons.opacity_outlined,
                         color: colorScheme.primary),
                     title: const Text('弹幕透明度'),
-                    subtitle: M3ESlider(
+                    subtitle: A11ySlider(
+                      semanticLabel: '弹幕透明度',
                       decoration: const M3ESliderDecoration(
                         haptic: M3EHapticFeedback.medium,
                       ),
@@ -7139,6 +7218,19 @@ class _SettingsPageState extends State<SettingsPage>
             // 同步到全局开关，让已挂载的 MiniPlayer 实例实时生效
             miniPlayerSwipeSwitchEnabled.value = value;
             _settingsRepository.setMiniPlayerSwipeSwitchEnabled(value);
+          },
+        ),
+        // 全屏播放页封面左右滑动切歌：与上一项「MiniPlayer 滑动切歌」同语义，
+        // 但作用于两个 FullPlayer 的封面手势。仓库 setter 会同步内存镜像，
+        // 已挂载的播放页经 ValueListenableBuilder 即时生效，无需重进路由。
+        // search: 播放页 全屏播放器 封面 滑动切歌 横滑 切歌 cover swipe
+        AppSwitchTile(
+          title: const Text('播放页封面滑动切歌'),
+          subtitle: const Text('全屏播放器左右滑动封面切换上一首 / 下一首'),
+          value: _coverSwipeSwitch,
+          onChanged: (value) {
+            setState(() => _coverSwipeSwitch = value);
+            _settingsRepository.setCoverSwipeSwitchEnabled(value);
           },
         ),
         // search: 收藏 歌单 排序 最近点击 顺序
@@ -7463,7 +7555,8 @@ class _SettingsPageState extends State<SettingsPage>
                           MusicHapticsService.instance.setOffset(ms);
                         },
                       )
-                    : M3ESlider(
+                    : A11ySlider(
+                      semanticLabel: '节奏偏移',
                         decoration: kFreeSliderDecoration,
                         value: _musicHapticsOffset.toDouble(),
                         min: 0,
@@ -8945,7 +9038,8 @@ class _LyricTimeOffsetTileState extends State<_LyricTimeOffsetTile> {
                   label: _fmt(_offset),
                   onChanged: (v) => _apply(v.round()),
                 )
-              : M3ESlider(
+              : A11ySlider(
+                semanticLabel: '逐字歌词时间偏移',
                   value: _offset.clamp(_sliderMin, _sliderMax).toDouble(),
                   min: _sliderMin.toDouble(),
                   max: _sliderMax.toDouble(),
@@ -9111,14 +9205,25 @@ class _GlassSliderRowState extends State<_GlassSliderRow> {
             onChanged: _handleChanged,
             onChangeEnd: (_) => _dragging = false,
           )
-        : M3ESlider(
+        // a11y: M3ESlider 零语义，标准构建下这一行读屏读不出名字与值、也调不动。
+        // TV 分支 RemoteSlider 内部是原生 Slider（自带完整滑块语义），不包。
+        : SemanticSlider(
+            label: widget.label,
+            valueText: text,
             value: _value,
             min: widget.min,
             max: widget.max,
-            label: text,
-            onChangeStart: (_) => _dragging = true,
             onChanged: _handleChanged,
             onChangeEnd: (_) => _dragging = false,
+            child: M3ESlider(
+              value: _value,
+              min: widget.min,
+              max: widget.max,
+              label: text,
+              onChangeStart: (_) => _dragging = true,
+              onChanged: _handleChanged,
+              onChangeEnd: (_) => _dragging = false,
+            ),
           );
     return Row(
       children: [
@@ -9265,7 +9370,18 @@ class _DisplayScaleTileState extends State<_DisplayScaleTile> {
                             if (!_pointerDown) _commit();
                           },
                         )
-                      : M3ESlider(
+                      // a11y: M3ESlider 零语义，标准构建下这条「显示大小」轨读屏
+                      // 摸不到也调不动（TalkBack 实测：整页节点合并、零 SeekBar）。
+                      // TV 分支的 RemoteSlider 走原生 Slider，已自带，不包。
+                      : SemanticSlider(
+                          label: '显示大小',
+                          valueText: '${value.toStringAsFixed(2)}x',
+                          value: value,
+                          min: kMinDisplayScale,
+                          max: kMaxDisplayScale,
+                          onChanged: (v) => setState(() => _pending = v),
+                          onChangeEnd: (_) => _commit(),
+                          child: M3ESlider(
                           // 显式给 hapticConfig：M3ESlider 在 divisions == null 时默认取
                           // M3EHapticConfig.continuous()（minimumDragInterval 10ms +
                           // 2% 阈值），拖动中会以最高约 100 次/秒走 MethodChannel 触发
@@ -9287,6 +9403,7 @@ class _DisplayScaleTileState extends State<_DisplayScaleTile> {
                           onChangeEnd: (_) {
                             if (!_pointerDown) _commit();
                           },
+                          ),
                         ),
                 ),
               ),
@@ -9480,7 +9597,8 @@ class _FlymeLyricAdvanceTileState extends State<_FlymeLyricAdvanceTile> {
                   label: '${_advance}ms',
                   onChanged: (v) => _apply(v.round()),
                 )
-              : M3ESlider(
+              : A11ySlider(
+                semanticLabel: '状态栏歌词提前量',
                   value: _advance.clamp(0, _sliderMax).toDouble(),
                   min: 0,
                   max: _sliderMax.toDouble(),

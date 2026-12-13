@@ -7,7 +7,7 @@ import '../../core/layout/glass_dock_raise.dart';
 import '../../core/layout/page_layout.dart';
 import '../../core/layout/adaptive_navigator.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide RoundedPolygon, CornerRounding;
 import 'package:m3e_core/m3e_core.dart';
 import '../../widgets/glass/glass_controls.dart';
 import '../../widgets/glass/glass_dialog.dart';
@@ -158,9 +158,18 @@ class _UserCenterPageState extends State<UserCenterPage> {
         opaque: true,
         tabId: 'user',
         scrollController: _scrollController,
+        // 本页**必须**恒显示遮罩：头像向上溢出用户卡片 18dp
+        // （`_kAvatarOverhangY`），停在顶部时那段头像顶边就在栏下 —— 遮罩不是
+        // 「没有内容可透」的纯色叠加，而是它压在状态栏图标上的衬底。跟着
+        // 滚动隐去会让头像直接顶进状态栏。
+        chrome: GlassAppBarChrome.always,
         actions: [
+          // a11y: 顶栏两个图标按钮原来都没有 tooltip —— 无障碍树里两个节点
+          // content-desc 全空，TalkBack 只会念「按钮」，盲人无法区分哪个是设置、
+          // 哪个是登录/退出（真机实测复现）。tooltip 是给它们起名的最低成本正路。
           AppIconButton(
             icon: const Icon(Icons.settings),
+            tooltip: '设置',
             onPressed: () => Navigator.of(
               context,
             rootNavigator: true,
@@ -169,6 +178,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
           Consumer<KugouProvider>(
             builder: (context, kugou, _) => AppIconButton(
               icon: Icon(kugou.isLoggedIn ? Icons.logout : Icons.login),
+              tooltip: kugou.isLoggedIn ? '退出登录' : '登录',
               onPressed: kugou.isLoggedIn
                   ? () => _confirmLogout(context, kugou)
                   : () => Navigator.of(context, rootNavigator: true).push(

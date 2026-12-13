@@ -223,6 +223,23 @@ class SettingsRepository {
     await prefs.setBool(windowsTwoPaneEnabledPreferenceKey, enabled);
   }
 
+  /// Windows「窗口关闭行为」二选一：true = 缩到状态栏（隐藏窗口到托盘，
+  /// 仍可从托盘菜单退出），false = 直接退出（点关闭按钮即走完整退出序列，
+  /// 与托盘菜单「退出」同一语义）。默认 true：保持升级前行为不变。
+  static const String windowsCloseToTrayPreferenceKey =
+      'settings_windows_close_to_tray';
+
+  /// 是否「缩到状态栏」。未设置时默认 true。
+  Future<bool> getWindowsCloseToTrayEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(windowsCloseToTrayPreferenceKey) ?? true;
+  }
+
+  Future<void> setWindowsCloseToTrayEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(windowsCloseToTrayPreferenceKey, enabled);
+  }
+
   /// 是否启用桌面外壳。未设置时默认 false（不使用新横屏界面）。
   Future<bool> getDesktopModeEnabled() async {
     final prefs = await SharedPreferences.getInstance();
@@ -2108,6 +2125,36 @@ class SettingsRepository {
     await prefs.setString(_keyMusicHapticsScope, value);
   }
 
+  // ===== 播放页封面滑动切歌 =====
+  /// 全屏播放页（MD3 / AM 两套）是否支持「左右滑动封面切歌」，默认开启。
+  ///
+  /// 关闭只摘掉封面上的水平拖动识别器，切歌过渡动画（MD3 封面滑入 / AM 模糊
+  /// 翻面）照旧——按钮路径与自动切歌一个字都不变。手势摘掉后封面区的横滑
+  /// 自然交还外层内容区 PageView（即「在封面上滑」与「在封面外滑」等价，
+  /// 都是翻页签）；横屏左栏封面不在 PageView 里，此时拖动无反应。
+  ///
+  /// 用 ValueNotifier：两个播放页各自订阅它，设置页改完已打开的播放页即时
+  /// 生效，不必重进路由。
+  static final ValueNotifier<bool> coverSwipeSwitchEnabled = ValueNotifier<bool>(
+    true,
+  );
+
+  static const String _keyCoverSwipeSwitch = 'settings_cover_swipe_switch';
+
+  /// 是否启用播放页封面滑动切歌。未设置时默认开启。
+  Future<bool> getCoverSwipeSwitchEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    final v = prefs.getBool(_keyCoverSwipeSwitch) ?? true;
+    coverSwipeSwitchEnabled.value = v;
+    return v;
+  }
+
+  Future<void> setCoverSwipeSwitchEnabled(bool value) async {
+    coverSwipeSwitchEnabled.value = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyCoverSwipeSwitch, value);
+  }
+
   // ===== MiniPlayer 滑动切歌 =====
   static const String _keyMiniPlayerSwipeSwitch =
       'settings_mini_player_swipe_switch';
@@ -2643,6 +2690,7 @@ class SettingsRepository {
   static const String _keyMcpGroupAppFeatures =
       'settings_mcp_group_app_features';
   static const String _keyMcpRequireConfirm = 'settings_mcp_require_confirm';
+  static const String _keyMcpNotifyOnCall = 'settings_mcp_notify_on_call';
   static const String _keyMcpTokenSecure = 'settings_mcp_token_secure';
   static const FlutterSecureStorage _mcpSecureStorage = FlutterSecureStorage();
 
@@ -2766,6 +2814,17 @@ class SettingsRepository {
   Future<void> setMcpRequireConfirm(bool v) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_keyMcpRequireConfirm, v);
+  }
+
+  /// MCP 调用结果是否发系统通知（Android 通知栏 / Windows 操作中心），默认 true。
+  Future<bool> getMcpNotifyOnCall() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyMcpNotifyOnCall) ?? true;
+  }
+
+  Future<void> setMcpNotifyOnCall(bool v) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyMcpNotifyOnCall, v);
   }
 
   // ── 设置搜索「最近查看」 ──────────────────────────────────────────────

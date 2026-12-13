@@ -1,9 +1,10 @@
 import '../../core/build_flags.dart';
+import '../../core/a11y/a11y_slider.dart';
 import '../../core/layout/page_layout.dart';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide RoundedPolygon, CornerRounding;
 import 'package:m3e_core/m3e_core.dart';
 
 import '../../core/services/equalizer_service.dart';
@@ -486,7 +487,8 @@ class _BandSlider extends StatelessWidget {
               // 吞四方向键困死 D-pad，调值改走预设）
               child: kTvBuild
                   ? ExcludeFocus(
-                      child: M3ESlider(
+                      child: A11ySlider(
+                        semanticLabel: '均衡器频段增益',
                         orientation: Axis.vertical,
                         enabled: !disabled,
                         value: level.toDouble().clamp(
@@ -501,7 +503,8 @@ class _BandSlider extends StatelessWidget {
                         },
                       ),
                     )
-                  : M3ESlider(
+                  : A11ySlider(
+                    semanticLabel: '均衡器频段增益',
                       orientation: Axis.vertical,
                       enabled: !disabled,
                       value: level.toDouble().clamp(

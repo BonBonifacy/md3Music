@@ -1,5 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide RoundedPolygon, CornerRounding;
 import 'package:provider/provider.dart';
 import '../download/download_actions.dart';
 import 'package:m3e_core/m3e_core.dart';
@@ -1745,6 +1745,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
         if (_songs.isNotEmpty && _trackOrder == null)
           AppIconButton(
             icon: Icon(_isSearching ? Icons.close : Icons.search),
+            // a11y: 纯图标按钮缺 tooltip 时读屏只念「按钮」。
+            tooltip: _isSearching ? '退出搜索' : '搜索',
             onPressed: _toggleSearch,
           ),
         if (_songs.isNotEmpty && _trackOrder == null)

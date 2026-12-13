@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:md3music/core/glass/glass_mode.dart';
 import 'package:md3music/core/layout/bottom_chrome_scope.dart';
 import 'package:md3music/core/layout/responsive_layout.dart';
+import 'package:md3music/core/services/desktop_lyric_service.dart';
 import 'package:md3music/data/models/song.dart';
 import 'package:md3music/modules/library/library_page.dart';
 import 'package:md3music/modules/player/secondary_mini_player.dart';
@@ -39,6 +40,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     installFakeSecureStorage();
+    DesktopLyricService.instance.cancelNativeSyncProbeForTesting();
     // 玻璃 + 悬浮形态全开（与真实 app 的 apply 口径一致）。
     kLiquidGlassEnabled.value = true;
     kSecondaryPlayerEnabled.value = true;
@@ -129,7 +131,7 @@ void main() {
     );
     await tester.pumpAndSettle(const Duration(seconds: 5));
 
-    final fab = tester.getRect(find.byIcon(Icons.add));
+    final fab = tester.getRect(find.byTooltip('扫描本地音乐'));
     expect(find.byType(SecondaryMiniPlayer), findsWidgets);
     // ignore: avoid_print
     print('GEOMETRY fab=$fab');

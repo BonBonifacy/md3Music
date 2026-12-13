@@ -248,10 +248,11 @@ jobs:
       # ============================================================
       - name: Flutter pub get
         run: flutter pub get
-      - name: Flutter build APK (lite, arm64-v8a, Skia)
+      # 标准版恢复 Impeller 默认渲染；TV 单独保留 Skia。
+      - name: Flutter build APK (lite, arm64-v8a, Impeller)
         run: |
           flutter build apk --release --flavor lite --split-per-abi --target-platform android-arm64 \
-            --android-project-arg=md3EnableImpeller=false \
+            --android-project-arg=md3EnableImpeller=true \
             --dart-define=APP_VERSION=${{ steps.version.outputs.version }} \
             --build-name=${{ steps.version.outputs.version }} \
             --build-number=${{ steps.version.outputs.versionCode }} \
@@ -440,12 +441,12 @@ jobs:
           assert_eq "$(native_code "$tv64_apk")"   "'arm64-v8a'"     "tv-arm64 ABI"
           assert_eq "$(native_code "$tv32_apk")"   "'armeabi-v7a'"   "tv-arm32 ABI"
 
-          # 引擎校验：lite / tv → Skia（false），仅 apple-music → Impeller（true）
-          assert_eq "$(impeller_val "$lite_apk")" "false" "lite 引擎(Skia)"
+          # 引擎校验：lite / apple-music → Impeller（true），tv → Skia（false）
+          assert_eq "$(impeller_val "$lite_apk")" "true" "lite 引擎(Impeller)"
           assert_eq "$(impeller_val "$am_apk")"  "true"  "apple-music 引擎(Impeller)"
           assert_eq "$(impeller_val "$tv64_apk")" "false" "tv-arm64 引擎(Skia)"
           assert_eq "$(impeller_val "$tv32_apk")" "false" "tv-arm32 引擎(Skia)"
-          echo "引擎校验完成：lite/tv=Skia, apple-music=Impeller"
+          echo "引擎校验完成：lite/apple-music=Impeller, tv=Skia"
 
           # TV 包专项校验（与 ci.yml 同口径）：不含 USB 独占驱动，且 MD3_TV 旗标生效
           # 注意：函数内必须 return 而非 exit —— exit 只会退出子 shell，
@@ -630,9 +631,33 @@ jobs:
           test -d build/symbols
           mkdir -p build/symbols-pack/symbols
           cp -r build/symbols/. build/symbols-pack/symbols/
-          # R8 mapping.txt（Kotlin/Java 反混淆）；找不到不致命（混淆在 Dart 侧为主）
-          find android/app/build/outputs/mapping -name 'mapping.txt' \
-            -exec cp --parents {} build/symbols-pack/ \; || true
+          # R8 mapping.txt（Kotlin/Java 反混淆，崩溃栈还原的唯一依据）。
+          #
+          # 路径坑：android/build.gradle.kts 把 rootProject 的 buildDirectory 重定向到
+          # 仓库根的 build/（`.dir("../../build")`），因此 mapping 产物在
+          # `build/app/outputs/mapping/<flavor>Release/mapping.txt`，
+          # **不在** Gradle 默认的 `android/app/build/outputs/mapping`。
+          # 旧版这里指向 android/app/... 且用 `|| true` 静默吞掉找不到的情况，
+          # 于是每个 Release 的 symbols.zip 里长期没有 mapping.txt，
+          # R8 混淆栈（如 issue #277 的 `q5.g` / `aq.a` / `dc.a`）永远无法还原。
+          mapping_root="build/app/outputs/mapping"
+          mapping_count=0
+          if [ -d "$mapping_root" ]; then
+            mkdir -p build/symbols-pack/mapping
+            while IFS= read -r m; do
+              # 取 flavor 目录名（liteRelease / tvRelease / fullRelease），扁平化重命名，
+              # 避免 --parents 在 zip 内产生 build/app/outputs/... 长路径。
+              flavor="$(basename "$(dirname "$m")")"
+              cp "$m" "build/symbols-pack/mapping/${flavor}-mapping.txt"
+              mapping_count=$((mapping_count + 1))
+            done < <(find "$mapping_root" -name 'mapping.txt')
+          fi
+          if [ "$mapping_count" -eq 0 ]; then
+            echo "::warning::未找到 R8 mapping.txt（查找路径 $mapping_root）——本次 Release 无法还原 Kotlin/Java 崩溃栈"
+          else
+            echo "已归档 $mapping_count 份 R8 mapping.txt："
+            ls -lh build/symbols-pack/mapping/
+          fi
           cd build
           zip -qr "MD3Music-${{ steps.version.outputs.version }}-symbols.zip" symbols-pack
           ls -lh "MD3Music-${{ steps.version.outputs.version }}-symbols.zip"

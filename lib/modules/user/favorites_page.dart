@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dpad/dpad.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide RoundedPolygon, CornerRounding;
 import 'package:m3e_core/m3e_core.dart' hide M3EPullToRefreshIndicator;
 import '../../widgets/m3e_pull_to_refresh_fixed.dart';
 import '../../widgets/md3_pull_to_refresh.dart';
@@ -1135,6 +1135,8 @@ class _FavoritesPageState extends State<FavoritesPage>
             if (_isManaging)
               AppIconButton(
                 icon: const Icon(Icons.delete),
+                // a11y: 批量管理的删除图标缺名字。
+                tooltip: '删除所选',
                 onPressed: _managingTab == 1
                     ? _deleteSelectedAlbums
                     : _deleteSelectedPlaylists,

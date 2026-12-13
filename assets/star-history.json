@@ -1,9 +1,5 @@
 [
   {
-    "date": "2026-08-21",
-    "stars": 200
-  },
-  {
     "date": "2026-08-22",
     "stars": 204,
     "daily_growth": 4
@@ -417,5 +413,40 @@
     "date": "2026-12-04",
     "stars": 1649,
     "daily_growth": 15
+  },
+  {
+    "date": "2026-12-05",
+    "stars": 1656,
+    "daily_growth": 7
+  },
+  {
+    "date": "2026-12-06",
+    "stars": 1663,
+    "daily_growth": 7
+  },
+  {
+    "date": "2026-12-07",
+    "stars": 1679,
+    "daily_growth": 16
+  },
+  {
+    "date": "2026-12-08",
+    "stars": 1697,
+    "daily_growth": 18
+  },
+  {
+    "date": "2026-12-11",
+    "stars": 1729,
+    "daily_growth": 32
+  },
+  {
+    "date": "2026-12-12",
+    "stars": 1745,
+    "daily_growth": 16
+  },
+  {
+    "date": "2026-12-13",
+    "stars": 1757,
+    "daily_growth": 12
   }
 ]

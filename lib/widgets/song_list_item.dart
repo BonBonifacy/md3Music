@@ -2,7 +2,7 @@ import 'package:dpad/dpad.dart';
 import 'package:flutter/gestures.dart' show TapGestureRecognizer;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:m3e_core/m3e_core.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide RoundedPolygon, CornerRounding;
 import 'package:provider/provider.dart';
 import '../modules/download/download_actions.dart';
 
@@ -724,7 +724,22 @@ class SongListItem extends StatelessWidget {
           : colorScheme.onSurfaceVariant,
     );
 
-    final row = InkWell(
+    // a11y: 整行的语义角色与状态。
+    //
+    // 名字（歌名 / 歌手 - 专辑）由子树两个 `Text` 自动合并上来，这里**不写 label**
+    // ——另写一遍会与合并结果重复播报。
+    // 也**不写 onTap/onLongPress**：动作由 InkWell（及 TV 下的 DpadFocusable）提供，
+    // 再加会产生动作冲突，把一行拆成两个读屏停点（semantics.dart 的兼容判定）。
+    // 只补两个各自缺失的纯状态位：
+    // - `button: true`：InkWell 只加 tap 动作、从不设 button 位，读屏不念「按钮」；
+    // - `selected`：多选模式下原来只改底色，读屏完全感知不到是否已选中。
+    final row = Semantics(
+      // 不加 container 时本节点的角色/状态会与相邻 Text 合并成一个杂糅节点，
+      // 列表里一行变不出独立停点；加上后每行自成一站。
+      container: true,
+      button: tapHandler != null,
+      selected: isSelectMode ? isSelected : null,
+      child: InkWell(
       onTap: tapHandler == null
           ? null
           : () {
@@ -826,6 +841,7 @@ class SongListItem extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
 
     // tv: TV 构建下整行单停点（DpadFocusable 默认 excludeChildFocus: true，

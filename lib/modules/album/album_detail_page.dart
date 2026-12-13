@@ -1,6 +1,6 @@
 import '../../core/layout/adaptive_navigator.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide RoundedPolygon, CornerRounding;
 
 import '../../widgets/app_empty_state.dart';
 import 'package:provider/provider.dart';
@@ -543,6 +543,8 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                                 AppIconButton(
                                   icon: Icon(_isSearching ? Icons.close : Icons.search,
                                 ),
+                                  // a11y: 纯图标按钮缺 tooltip 时读屏只念「按钮」。
+                                  tooltip: _isSearching ? '退出搜索' : '搜索',
                                   onPressed: _toggleSearch,
                                 ),
                               if (_songs.isNotEmpty)
