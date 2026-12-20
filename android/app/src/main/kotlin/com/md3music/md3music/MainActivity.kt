@@ -1,5 +1,6 @@
 package com.md3music.md3music
 
+import android.app.ActivityManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PictureInPictureParams
@@ -16,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -74,6 +76,8 @@ class MainActivity : FlutterActivity() {
     private val RECOGNITION_CHANNEL = "com.md3music.md3music/floating_recognition"
     private val PIP_CHANNEL = "com.md3music.md3music/pip"
     private val TASK_CHANNEL = "com.md3music.md3music/task"
+    // P0-6: 后台播放可靠性面板：查询通知/电池优化状态，跳转对应系统设置页。
+    private val BACKGROUND_GUARD_CHANNEL = "com.md3music.md3music/background_guard"
     // MCP 调用结果系统通知：areEnabled / requestPermission / post 三方法。
     private val MCP_NOTIFY_CHANNEL = "md3music/mcp_notify"
     private var pendingNotifyPermissionResult: MethodChannel.Result? = null
@@ -151,6 +155,7 @@ class MainActivity : FlutterActivity() {
             "legacy" to "LauncherLegacyIcon",
             "minimal_red_note" to "LauncherMinimalRedNoteIcon",
             "ink_note" to "LauncherInkNoteIcon",
+            "minimal_green_note" to "LauncherMinimalGreenNoteIcon",
         )
 
         // 静态引用：让 Service 也能调用 MethodChannel（无 FlutterEngine 缓存时走这里）
@@ -961,6 +966,9 @@ class MainActivity : FlutterActivity() {
                         call.argument<Boolean>(FloatingLyricService.EXTRA_LOCKED)?.let {
                             putExtra(FloatingLyricService.EXTRA_LOCKED, it)
                         }
+                        call.argument<Boolean>(FloatingLyricService.EXTRA_ALLOW_HORIZONTAL_MOVE)?.let {
+                            putExtra(FloatingLyricService.EXTRA_ALLOW_HORIZONTAL_MOVE, it)
+                        }
                         call.intArg(FloatingLyricService.EXTRA_GRADIENT_START)?.let {
                             putExtra(FloatingLyricService.EXTRA_GRADIENT_START, it)
                         }
@@ -1428,9 +1436,11 @@ class MainActivity : FlutterActivity() {
         }
 
         // 注册背景图片选择器 MethodChannel
-        // 用 ACTION_OPEN_DOCUMENT 打开系统图片选择器，过滤常见图片 MIME
+        // 用 ACTION_OPEN_DOCUMENT 打开系统文件选择器；额外放开本地 MP4（视频壁纸），
+        // 通过 EXTRA_MIME_TYPES 让选择器同时列出图片与 video/mp4（type 仍是 image/*，
+        // 只有显式附加 MIME 才能列出视频，且不放开其它视频容器）。
         // 选中后原生端把 content URI 流拷贝到 filesDir/background/bg.<ext>
-        // 返回真实路径给 Dart 端用 Image.file 渲染 + PaletteGenerator 莫奈取色
+        // 返回真实路径给 Dart 端用；图片走 Image.file，.mp4 走 video_player。
         val backgroundPickerChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             BACKGROUND_PICKER_CHANNEL
@@ -1442,7 +1452,14 @@ class MainActivity : FlutterActivity() {
                     backgroundPickerResult = safe
                     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "image/*"
+                        type = "*/*"
+                        putExtra(
+                            Intent.EXTRA_MIME_TYPES,
+                            arrayOf(
+                                "image/*",
+                                "video/mp4"
+                            )
+                        )
                         addFlags(
                             Intent.FLAG_GRANT_READ_URI_PERMISSION or
                                 Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
@@ -1572,6 +1589,47 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                     finishAndRemoveTask()
                 }
+                else -> result.notImplemented()
+            }
+        }
+
+        // P0-6: 后台播放可靠性 MethodChannel——查询通知/电池优化状态，跳转系统设置页。
+        // 与 wakelock/task 通道同风格：只读查询 + 直达系统页，不做后台动作。
+        val backgroundGuardChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            BACKGROUND_GUARD_CHANNEL
+        )
+        backgroundGuardChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "check" -> {
+                    val notificationsEnabled = checkMcpNotifyEnabled()
+                    val ignoringBattery = runCatching {
+                        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                        pm.isIgnoringBatteryOptimizations(packageName)
+                    }.getOrDefault(false)
+                    // 小米系（MIUI / HyperOS）的「省电策略」由 PowerKeeper 管控：
+                    // 官方文档说明受限（非「无限制」）时 isBackgroundRestricted()
+                    // 返回 true，选「无限制」即取消限制。AOSP 的电池优化白名单
+                    // 不一定与厂商策略同步，故两者任一受限都算未放开。
+                    val backgroundRestricted = runCatching {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                            am.isBackgroundRestricted
+                        } else {
+                            false
+                        }
+                    }.getOrDefault(false)
+                    result.success(mapOf(
+                        "notificationsEnabled" to notificationsEnabled,
+                        "ignoringBatteryOptimizations" to ignoringBattery,
+                        "powerPolicyRestricted" to (!ignoringBattery || backgroundRestricted),
+                        "sdkInt" to Build.VERSION.SDK_INT,
+                    ))
+                }
+                "openNotificationSettings" -> result.success(openNotificationSettings())
+                "openBatteryOptimizationSettings" ->
+                    result.success(openBatteryOptimizationSettings())
+                "openAppDetails" -> result.success(openAppDetailsSettings())
                 else -> result.notImplemented()
             }
         }
@@ -1932,6 +1990,49 @@ class MainActivity : FlutterActivity() {
         }.getOrDefault(true)
     }
 
+    /// 打开本应用通知设置页（低版本回退到系统通知总览）。跳转失败返回 false。
+    private fun openNotificationSettings(): Boolean = runCatching {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        } else {
+            @Suppress("DEPRECATION")
+            Intent("android.settings.ACTION_NOTIFICATION_SETTINGS")
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
+        true
+    }.getOrDefault(false)
+
+    /// 打开电池优化豁免：优先本应用豁免申请页，ROM 不支持时回退电池优化总览。
+    private fun openBatteryOptimizationSettings(): Boolean = runCatching {
+        val request = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.fromParts("package", packageName, null)
+        )
+        request.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(request)
+            true
+        } catch (_: Throwable) {
+            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(fallback)
+            true
+        }
+    }.getOrDefault(false)
+
+    /// 打开本应用详情页（部分 ROM 的自启动 / 后台限制项挂在应用详情下）。
+    private fun openAppDetailsSettings(): Boolean = runCatching {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null)
+        )
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
+        true
+    }.getOrDefault(false)
+
     /// MCP 调用结果系统通知：投递到独立渠道 `mcp_calls`。
     ///
     /// 渠道刻意 IMPORTANCE_DEFAULT + setSilent(true)：AI 轮询类调用可能有数秒
@@ -1978,7 +2079,10 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /// 根据 content URI 推断图片扩展名（MIME → ext；取不到时用 URI 文件名后缀，再兜底 jpg）。
+    /// 根据 content URI 推断素材扩展名（MIME → ext；取不到时用 URI 文件名后缀，再兜底 jpg）。
+    ///
+    /// 视频壁纸只接受 `video/mp4` → `mp4`；其它 video/* 一律退成 jpg，
+    /// Dart 侧按图片处理时会自然回落默认壁纸，不会去起视频解码器。
     private fun guessImageExtension(uri: Uri): String {
         return try {
             val mime = contentResolver.getType(uri)
@@ -1989,10 +2093,13 @@ class MainActivity : FlutterActivity() {
                 "image/bmp" -> "bmp"
                 "image/heic", "image/heif" -> "heic"
                 "image/svg+xml" -> "svg"
+                "video/mp4" -> "mp4"
                 else -> {
-                    uri.lastPathSegment?.substringAfterLast('.', "")
+                    val suffix = uri.lastPathSegment?.substringAfterLast('.', "")
+                        ?.lowercase()
                         ?.takeIf { it.isNotBlank() && it.length <= 5 }
-                        ?: "jpg"
+                    // 文件名后缀兜底到 mp4 时仍按视频处理；其余保持既有行为。
+                    suffix ?: "jpg"
                 }
             }
         } catch (_: Exception) {

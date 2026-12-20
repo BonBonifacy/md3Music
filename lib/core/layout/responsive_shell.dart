@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../providers/tab_config_provider.dart';
 import '../build_flags.dart';
+import '../navigation/back_target_registry.dart';
 import '../platform_capabilities.dart';
 import '../remote/tv_edge_nested_handoff.dart';
 import '../remote/tv_focus_debug.dart';
@@ -28,7 +29,9 @@ class ResponsiveShell extends StatefulWidget {
 
   final List<TabItem> visibleTabs;
   final int selectedIndex;
-  final Widget Function(String) pageBuilder;
+  /// 第二参 activationCount = 该 tab 被切到的次数（issue #279）：壳层递增后
+  /// 传给 `ContentEntrance.replayToken`，让切回已保活的 tab 也重播入场动画。
+  final Widget Function(String, int) pageBuilder;
 
   /// 一级页面退回常驻条时的槽位构造器（按 tab id 生成，null = 不承载常驻条）。
   ///
@@ -90,6 +93,16 @@ class ResponsiveShellState extends State<ResponsiveShell> {
   final Map<String, GlobalKey<NavigatorState>> _detailKeys = {};
   final Set<String> _visited = {};
   final Map<String, _TabRouteDepthObserver> _depths = {};
+
+  /// 各 tab 中央栈 / 详情栈的只读栈顶跟踪，供预测性返回解析器读取。
+  /// 每个 tab 各一个实例（NavigatorObserver 不能被多个 Navigator 共用）。
+  final Map<String, RouteStackObserver> _tabStackObservers = {};
+  final Map<String, RouteStackObserver> _detailStackObservers = {};
+
+  /// 各 tab 被切到的次数（issue #279）：每次切到该 tab 递增，作为
+  /// `ContentEntrance.replayToken` 传入 pageBuilder —— IndexedStack 保活让已
+  /// 访问过的 tab 不再重建，令牌变化才让入场动画在每次切回时重播。
+  final Map<String, int> _activationCounters = {};
 
   /// 每个 Tab 内容栈自己的框架 Hero 控制器（与 [_navKeys] 一一对应）。
   ///
@@ -295,6 +308,13 @@ class ResponsiveShellState extends State<ResponsiveShell> {
       if (navFocus != null && TvNavFocusBridge.instance.isNavNode(navFocus)) {
         _scheduleNavFocusRetention(navFocus);
       }
+    }
+    // 切 tab：递增新 tab 的入场重播令牌（见 [_activationCounters]）。
+    if (oldWidget.selectedIndex != widget.selectedIndex) {
+      final index =
+          widget.selectedIndex.clamp(0, widget.visibleTabs.length - 1);
+      final tabId = widget.visibleTabs[index].id;
+      _activationCounters[tabId] = (_activationCounters[tabId] ?? 0) + 1;
     }
   }
 
@@ -670,6 +690,36 @@ class ResponsiveShellState extends State<ResponsiveShell> {
     return _depths[tabs[index].id]?.hasPushedRoute ?? false;
   }
 
+  /// 当前选中 tab 的中央栈 Navigator 与栈顶路由（解析器只读）。
+  NavigatorState? get activeTabNavigator {
+    final tabs = widget.visibleTabs;
+    if (tabs.isEmpty) return null;
+    final index = widget.selectedIndex.clamp(0, tabs.length - 1);
+    return _navKeys[tabs[index].id]?.currentState;
+  }
+
+  Route<dynamic>? get activeTabTopRoute {
+    final tabs = widget.visibleTabs;
+    if (tabs.isEmpty) return null;
+    final index = widget.selectedIndex.clamp(0, tabs.length - 1);
+    return _tabStackObservers[tabs[index].id]?.topRoute;
+  }
+
+  /// 当前选中 tab 的双栏详情栈 Navigator 与栈顶路由（解析器只读）。
+  NavigatorState? get activeDetailNavigator {
+    final tabs = widget.visibleTabs;
+    if (tabs.isEmpty) return null;
+    final index = widget.selectedIndex.clamp(0, tabs.length - 1);
+    return _detailKeys[tabs[index].id]?.currentState;
+  }
+
+  Route<dynamic>? get activeDetailTopRoute {
+    final tabs = widget.visibleTabs;
+    if (tabs.isEmpty) return null;
+    final index = widget.selectedIndex.clamp(0, tabs.length - 1);
+    return _detailStackObservers[tabs[index].id]?.topRoute;
+  }
+
   /// 详情栈先返回，再返回中央栈；交还主布局处理沉浸及双击退出。
   Future<bool> maybePop() async {
     if (widget.visibleTabs.isEmpty) return false;
@@ -798,6 +848,7 @@ class ResponsiveShellState extends State<ResponsiveShell> {
         id,
         () => _TvFocusRecheckObserver(_ensureFocusNotStuck),
       ),
+      _detailStackObservers.putIfAbsent(id, RouteStackObserver.new),
     ];
     return ColoredBox(
       // 壁纸模式沿用透明 Scaffold 底色，不能再用 surface 挡住主列表与详情。
@@ -828,6 +879,7 @@ class ResponsiveShellState extends State<ResponsiveShell> {
             onPageRouteEvent: (route) => _onPageRouteEventForTab(id, route),
           ),
         ),
+        _tabStackObservers.putIfAbsent(id, RouteStackObserver.new),
       ],
       onGenerateRoute: (settings) => MaterialPageRoute<void>(
         settings: settings,
@@ -846,7 +898,12 @@ class ResponsiveShellState extends State<ResponsiveShell> {
         // （[focusActiveTabContent]），不依赖根路由的这次抢焦点。
         requestFocus: !(kTvBuild && settings.name == Navigator.defaultRouteName),
         builder: (_) {
-          final page = widget.pageBuilder(id);
+          final page = widget.pageBuilder(
+            id,
+            // 入场重播令牌（issue #279）：切 tab 时壳层递增，切回已保活的
+            // tab 也重播入场动画。
+            _activationCounters[id] ?? 0,
+          );
           // tv: 双栏 Master-Detail 保留（聚焦即选中的 tab 语义照常生效）。
           // 此前 TV 一度跳过它——但「黑边/内容加载出错」的真因是
           // ime_collapse 的 build 期元素树污染（已修），双栏无罪。
@@ -881,6 +938,7 @@ class ResponsiveShellState extends State<ResponsiveShell> {
             final history = _forwardHistoryFor(id);
             final detailObservers = <NavigatorObserver>[
               if (history != null) ForwardHistoryObserver(history: history),
+              _detailStackObservers.putIfAbsent(id, RouteStackObserver.new),
             ];
             return DesktopTwoPane(
               responsive: true,

@@ -496,7 +496,7 @@ class MorphBarLayout {
   /// 进度盒高：常驻条 = 贴顶 2dp 直线，胶囊 = 整条 64（内缘包边）。
   final double progressHeight;
 
-  /// 「桌面歌词」按钮（常驻条有、胶囊无）：不透明度与宽度收缩系数。
+  /// 两端都显示桌面歌词按钮，保持占位才能让文字在交接时对齐。
   final double lyricOpacity;
   final double lyricWidthFactor;
 
@@ -597,10 +597,10 @@ MorphBarLayout resolveMorphBarLayout({
     rowTop: l(kMorphResidentCoverTop, 0.0),
     rowBottom: l(2.0, 0.0),
     progressHeight: l(kPlayerBarProgressLineStroke, barHeight),
-    lyricOpacity: 1.0 - t,
-    lyricWidthFactor: 1.0 - t,
+    lyricOpacity: 1.0,
+    lyricWidthFactor: 1.0,
     // 圆盘态文字行已淡出（真身 `textOpacity = 1 − t/0.6` 在 t=1 时为 0）：
-    // 端点取 1 − c，形变中随 t 连续浮现。胶囊端歌词按钮本就随 t 淡出，不叠乘。
+    // 端点取 1 − c，形变中随 t 连续浮现。歌词按钮跟随整行淡出。
     rowOpacity: lerpDouble(1.0, 1.0 - c, t)!,
     // 起飞帧与旋转中的圆盘逐角度对齐（端点 = 冻结角 × t），向常驻端归零。
     coverRotation: capsuleDiscAngle * t,
@@ -776,9 +776,9 @@ class PlayerBarTransport extends StatelessWidget {
 
 /// 底栏「桌面歌词」按钮，常驻条、悬浮胶囊与交叉过渡浮层共用。
 ///
-/// [opacity]/[widthFactor] 供交叉过渡浮层在常驻条→胶囊形变途中把它淡出并收掉宽度
-/// （浮层交棒给胶囊真身，胶囊行内已有独立的本按钮，避免叠画）。常驻条与胶囊真身
-/// 侧两个参数保持 1.0，逐像素与改动前一致。
+/// [opacity]/[widthFactor] 在常驻条、过渡浮层与胶囊中都保持 1.0。
+/// 收缩到圆盘时由整行控制可见性，
+/// 避免歌词按钮单独收缩导致标题横跳。
 class PlayerBarLyricButton extends StatelessWidget {
   const PlayerBarLyricButton({
     super.key,
@@ -1247,7 +1247,7 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
                         ),
                       ),
                     ),
-                    // 内容行：文字块 + 桌面歌词按钮（渐隐收缩）+ 播放控制。
+                    // 内容行：文字块 + 桌面歌词按钮+ 播放控制。
                     // 圆盘端整行已隐（rowOpacity = 1 − collapse），随形变连续浮现。
                     Positioned(
                       left: layout.rowLeft,
@@ -1299,9 +1299,6 @@ class _MorphBarLayerState extends State<_MorphBarLayer> {
 
   /// 静态子件（[PlayerBarTransport]）复用：内容只随播放态变、**不随 visible 变**，
   /// 按 (player 实例, isPlaying) 记忆化，形变期间不逐帧重建那排按钮。
-  ///
-  /// **不缓存 `PlayerBarLyricButton`**：它的 `opacity`/`widthFactor` 逐帧吃
-  /// `layout.t`（`1 → 0` 的淡出收缩），无条件缓存会把它钉死在某个中间态。
   Widget _transportFor(PlayerProvider player) {
     final bool playing = player.isPlaying;
     final Widget? cached = _transport;

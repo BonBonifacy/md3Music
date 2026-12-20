@@ -87,8 +87,8 @@ void main() {
       expect(g.rowLeft, kMorphCapsuleTextLeft);
       expect(g.rowRight, (w - kMorphCapsuleSideInset * 2) - kMorphCapsuleRowRight);
       expect(g.progressHeight, BottomChromeDimens.discDiameter);
-      expect(g.lyricOpacity, 0.0);
-      expect(g.lyricWidthFactor, 0.0);
+      expect(g.lyricOpacity, 1.0);
+      expect(g.lyricWidthFactor, 1.0);
     });
   });
 
@@ -104,7 +104,7 @@ void main() {
     expect(g.coverSize, closeTo((kMorphResidentCoverSize + kMorphCapsuleCoverSize) / 2, 1e-9));
     expect(g.coverLeft, closeTo(3.5, 1e-9));
     expect(g.coverTop, closeTo(3.5, 1e-9));
-    expect(g.lyricOpacity, 0.5);
+    expect(g.lyricOpacity, 1.0);
   });
 
   group('收缩圆盘端点（collapse 参数）', () {

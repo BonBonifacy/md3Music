@@ -9,6 +9,7 @@
 
 pub mod cache;
 pub mod audio_tags;
+pub mod concept;
 pub mod config;
 pub mod crypto;
 pub mod device;

@@ -13,6 +13,7 @@ import '../core/services/lyrico_editor.dart';
 import '../core/services/local_tag_refresh_service.dart';
 import '../core/utils/app_haptics.dart';
 import '../core/utils/app_toast.dart';
+import '../core/utils/artist_resolver.dart';
 import 'glass/glass_sheet.dart';
 import '../data/models/album.dart';
 import '../data/models/song.dart';
@@ -34,7 +35,6 @@ import '../providers/blacklist_provider.dart';
 import '../providers/kugou_provider.dart';
 import '../providers/local_favorites_provider.dart';
 import '../providers/player_provider.dart';
-import '../services/kugou_api/kugou_api_client.dart';
 import 'add_to_playlist_dialog.dart';
 import 'menu_action_cell.dart';
 import 'play_next_flight.dart';
@@ -182,7 +182,8 @@ class SongListItem extends StatelessWidget {
   }
 
   /// 弹出歌手选择 BottomSheet（多位歌手场景，见播放页 _showArtistSelector）。
-  /// 第一位歌手直接使用 song.artistId 跳转；其他歌手按名搜索后跳转。
+  /// 有多歌手署名（authors）时按名直接取 id 跳转；缺署名时第一位用
+  /// song.artistId，其他歌手按名搜索后跳转。
   void _showArtistSelector(
     BuildContext itemContext,
     Song song,
@@ -210,12 +211,17 @@ class SongListItem extends StatelessWidget {
                   title: Text(name),
                   onTap: () {
                     Navigator.pop(sheetCtx);
-                    // 第一位歌手直接用 song.artistId（数据已存在）
-                    if (name == artists.first) {
+                    // 接口带回了多歌手署名（authors）：按名直接拿 id 跳转，
+                    // 不必再走「按名搜索」；缺署名时才回落旧口径。
+                    final creditId = findSongArtistIdByName(song, name);
+                    if (creditId != null) {
+                      _pushArtistPage(itemContext, creditId, name);
+                    } else if (name == artists.first) {
+                      // 第一位歌手直接用 song.artistId（数据已存在）
                       _pushArtistPage(itemContext, song.artistId, name);
                     } else {
-                      // 其他歌手需要先搜索查询 ID
-                      _pushArtistPageByName(itemContext, name);
+                      // 缺署名：按 albumAudioId 拉作者表 / 唯一同名搜索兜底
+                      _pushArtistPageByName(itemContext, song, name);
                     }
                   },
                 );
@@ -227,10 +233,12 @@ class SongListItem extends StatelessWidget {
     );
   }
 
-  /// 通过歌手名搜索后跳转歌手详情页。
-  /// 显示 loading → 调用 searchArtists → 取第一个匹配 → 跳转。
+  /// 缺署名时解析歌手 id 并跳转歌手详情页。
+  /// 显示 loading → [resolveArtistForSong]（署名 → /krm/audio 作者表 →
+  /// 唯一同名搜索候选，绝不盲取搜索第一位）→ 跳转；解析失败给提示。
   Future<void> _pushArtistPageByName(
     BuildContext itemContext,
+    Song song,
     String name,
   ) async {
     // 显示 loading
@@ -243,15 +251,14 @@ class SongListItem extends StatelessWidget {
     final navigator = Navigator.of(itemContext, rootNavigator: true);
     void Function()? pendingPush;
     try {
-      final api = KugouApiClient();
-      final result = await api.searchArtists(name, pagesize: 5);
-      if (result == null || result.isEmpty) {
+      final resolved = await resolveArtistForSong(song, name);
+      if (resolved == null) {
         showToast('未找到歌手「$name」', long: true);
         return;
       }
-      final artist = result.first;
       // 跳转要用 context，且必须等 loading 关掉后再 push，故先存起来
-      pendingPush = () => _pushArtistPage(itemContext, artist.id, artist.name);
+      pendingPush =
+          () => _pushArtistPage(itemContext, resolved.id, resolved.name);
     } catch (e) {
       showToast('搜索歌手失败：$e', long: true);
     } finally {
@@ -332,25 +339,28 @@ class SongListItem extends StatelessWidget {
             // 收藏 / 取消收藏：详情面板内实时状态。搜索结果的收藏入口即在此
             // （列表行不再放独立收藏按钮），其他场景作为附加操作也无害。
             // 不 pop 弹层：点完原地变成「取消收藏」，与收纳前的 ListTile 同款。
-            Consumer2<FavoritesProvider, LocalFavoritesProvider>(
-              builder: (ctx2, favorites, localFavorites, _) {
-                final favorited = forceFavorited
-                    ? true
-                    : (song.isOnline
-                        ? favorites.isFavorite(song.id)
-                        : localFavorites.isFavorite(song.id));
-                return MenuActionCell(
-                  icon: favorited
-                      ? Icons.favorite
-                      : Icons.favorite_border,
-                  label: favorited ? '取消收藏' : '收藏',
-                  active: favorited,
-                  onTap: () => song.isOnline
-                      ? favorites.toggleFavorite(song)
-                      : localFavorites.toggleFavorite(song.id),
-                );
-              },
-            ),
+            // 云盘歌曲不给入口（见 Song.supportsLibraryWrite：云盘 hash 写不进
+            // 「我喜欢」，点了也不会生效）。
+            if (song.supportsLibraryWrite)
+              Consumer2<FavoritesProvider, LocalFavoritesProvider>(
+                builder: (ctx2, favorites, localFavorites, _) {
+                  final favorited = forceFavorited
+                      ? true
+                      : (song.isOnline
+                          ? favorites.isFavorite(song.id)
+                          : localFavorites.isFavorite(song.id));
+                  return MenuActionCell(
+                    icon: favorited
+                        ? Icons.favorite
+                        : Icons.favorite_border,
+                    label: favorited ? '取消收藏' : '收藏',
+                    active: favorited,
+                    onTap: () => song.isOnline
+                        ? favorites.toggleFavorite(song)
+                        : localFavorites.toggleFavorite(song.id),
+                  );
+                },
+              ),
             MenuActionCell(
               icon: Icons.playlist_add,
               label: '下一首播放',
@@ -361,7 +371,9 @@ class SongListItem extends StatelessWidget {
                 _playNextWithFlight(ctx, context, shrinkController);
               },
             ),
-            if (song.isOnline)
+            // 云盘歌曲同样不给「添加到歌单」：其 hash 不是官方曲库 hash，
+            // 加进去的歌单里也刷不出这条记录（口径见 Song.supportsLibraryWrite）。
+            if (song.isOnline && song.supportsLibraryWrite)
               MenuActionCell(
                 // 与紧邻的「下一首播放」(playlist_add) 区分图标，避免同图标相邻
                 icon: Icons.add_to_queue_outlined,
@@ -925,6 +937,9 @@ class SongListItem extends StatelessWidget {
 
   /// 按 [trailingActions] 策略构建右侧操作。不同页面只改变尾部操作，
   /// 不改变歌曲行整体结构，保持跨页面一致性。
+  ///
+  /// 云盘歌曲不显示收藏按钮（[Song.supportsLibraryWrite] == false）：它的 hash
+  /// 写不进「我喜欢」，留个点了没反应的红心只会误导。
   List<Widget> _buildTrailingActions(
     BuildContext context,
     ColorScheme colorScheme,
@@ -933,24 +948,27 @@ class SongListItem extends StatelessWidget {
     FavoritesProvider favoritesProvider,
     LocalFavoritesProvider localFavoritesProvider,
   ) {
+    final showFavorite = song.supportsLibraryWrite;
     switch (trailingActions) {
       case SongTrailingActions.favoriteOnly:
         return [
-          _favoriteButton(
-            colorScheme,
-            isFavorited,
-            favoritesProvider,
-            localFavoritesProvider,
-          ),
+          if (showFavorite)
+            _favoriteButton(
+              colorScheme,
+              isFavorited,
+              favoritesProvider,
+              localFavoritesProvider,
+            ),
         ];
       case SongTrailingActions.favoriteAndMore:
         return [
-          _favoriteButton(
-            colorScheme,
-            isFavorited,
-            favoritesProvider,
-            localFavoritesProvider,
-          ),
+          if (showFavorite)
+            _favoriteButton(
+              colorScheme,
+              isFavorited,
+              favoritesProvider,
+              localFavoritesProvider,
+            ),
           _iconAction(
             colorScheme,
             Icons.more_vert,
@@ -988,12 +1006,13 @@ class SongListItem extends StatelessWidget {
               padding: const EdgeInsets.only(right: 4),
               child: Text(song.displayDuration, style: textTheme.labelSmall),
             ),
-          _favoriteButton(
-            colorScheme,
-            isFavorited,
-            favoritesProvider,
-            localFavoritesProvider,
-          ),
+          if (showFavorite)
+            _favoriteButton(
+              colorScheme,
+              isFavorited,
+              favoritesProvider,
+              localFavoritesProvider,
+            ),
           _iconAction(
             colorScheme,
             Icons.more_vert,

@@ -80,7 +80,17 @@ Ready。使用已确认的上游引用和内容基线完成同步。旧 [下载�
 
 Ready。实际共同祖先为 `ee42b7a5`，沿用上次第二父提交 `5410c892` 作内容基线，避免重复合入公开导出。AC-17 要求从 `9384a5ed` 接入 `b9ab13ed`，保留下载回调、选择器状态清理及设置搜索。AC-18 要求 Flutter 3.47.9 可解析新增的 flutter_localizations 和 material_ui 1.12.0，相关回归通过。AC-19 要求远端分支与 Impeller push 运行一致。
 
+### 续同步 184fba8d
+
+Ready。上轮合并 771bc456 已推送，暂停解除后在仅修改工作流注释的 98cd0e1f 手动启动了 [Impeller 构建](https://github.com/BonBonifacy/md3Music/actions/runs/49075703956)。本轮从 98cd0e1f 出发，实际共同祖先 57389834 缺少公开导出，以已同步快照 b9ab13ed 预演合并。
+
+AC-20 保留设置页预测返回、下载入口和歌曲署名及下载元数据接口。AC-21 四份 Android 库均使用同时包含 concept 和 audio_tags 的源码，保留既有导出。AC-22 合并提交推送后核对同一提交的 Impeller 运行。
+
+首轮 Flutter 1104 通过、17 跳过、25 失败。胶囊已显示歌词按钮，过渡层仍收起按钮导致标题横跳 20px。S22 增加两端等宽占位，长标题逐帧扣除实测省略截断宽度变化，并保留实际位移上限。发现页编辑用例固定基础五模块，独立默认布局测试仍覆盖概念卡片。同步安全提示文案断言、歌词烘焙计时及桌面歌词定时器清理。
+
 ## ⚙️ Pre-requisites & Hidden Dependencies
+
+沿用 V03 的 Rust、NDK 和 Flutter 环境。三份上游库冲突，i686 也需一同重建，防止旧库缺少新路由。仅在编译及导出检查通过后替换库。上游附带的空白问题与本地调整分开检查。
 
 ### 环境与依赖
 
@@ -197,7 +207,29 @@ Ready。实际共同祖先为 `ee42b7a5`，沿用上次第二父提交 `5410c892
 | S20 | S19 | pubspec.yaml | 检查同名导出与锁文件 | 无分析错误并通过回归 | V19 |
 | S21 | S20 | origin/rust-local-force-fork | 普通推送，分叉时重新核对 | SHA 一致 | V20 |
 
+### 合入 184fba8d
+
+从干净工作区开始，按源码、构建验证和发布顺序执行。
+
+- [x] S22 在 settings_page.dart、kugou_api_client.dart 和 lib.rs 合并双方入口，满足 AC-20。
+- [x] S23 在 kugou_api_server/rust 编译并核验四 ABI，满足 AC-21。
+- [ ] S24 推送已验证的合并并检查工作流，满足 AC-22。
+
+| 步骤 | 依赖 | 文件或符号 | 实施要点与契约 | 完成条件 | 验证编号 |
+| --- | --- | --- | --- | --- | --- |
+| S22 | 无 | openDownloads、getDownloadMetadataByAlbumAudioId | 保留上游新布局和 fork 接口 | 分析无错误、回归通过 | V21 |
+| S23 | S22 源码 | android/app/src/main/jniLibs | 按 V03 构建 | 四架构导出完整 | V22 |
+| S24 | S22、S23 | origin/rust-local-force-fork | 快进推送，分叉则复核 | 运行关联新提交 | V23 |
+
 ## 🧪 Verification & Testing Strategy
+
+### 184fba8d 验证矩阵
+
+| 验证编号 | 对应步骤与验收项 | 场景或风险 | 工作目录与命令或操作 | 预期结果 | 状态与证据 |
+| --- | --- | --- | --- | --- | --- |
+| V21 | S22 / AC-20 | Flutter 接口及交互 | 根目录 PowerShell 执行 flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings 和 flutter test --no-pub，覆盖变更测试与下载 | 无错误 | 通过。140 个测试文件中 1291 项通过、17 项跳过。分析 0 错误、43 警告。依赖锁离线校验通过。与预演树比较无新增空白问题，保留上游三个文件的空白提示 |
+| V22 | S23 / AC-21 | 原生库漂移 | 按 V03 的目标配置执行 cargo +1.95.0 test --locked、build --locked --release 与 llvm-readelf、llvm-nm | 四 ABI 接口齐全 | 146 项通过，7 项忽略。四库各 19 个导出与原库一致，两份 64 位库 LOAD 段按 16 KiB 对齐 |
+| V23 | S24 / AC-22 | 发布 | 根目录 git ls-remote origin 并查 Actions | SHA 相同 | 未执行 |
 
 ### 2026-12-13 验证矩阵
 
@@ -205,7 +237,7 @@ Ready。实际共同祖先为 `ee42b7a5`，沿用上次第二父提交 `5410c892
 | --- | --- | --- | --- | --- | --- |
 | V18 | S19 / AC-17 | 冲突 | 根目录 PowerShell 检查 git diff --cached --check 和回调次序 | 入口完整 | 通过。清除选择器状态后在受保护的 handleActivityResult 内优先转交下载回调，两个播放器保留下载入口，差异检查通过 |
 | V19 | S20 / AC-18 | 依赖与回归 | 根目录 Flutter 3.47.9 执行 flutter pub get、flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings 和 flutter test --no-pub 覆盖变更测试及设置、下载 | 无错误 | 锁文件离线校验通过。分析 0 错误、52 警告。变更测试、设置、下载页和横屏控件首轮 935 通过、2 失败。在 local_music_fab_clearance_test.dart 和 full_player_cover_switch_test.dart 初始化时调用 cancelNativeSyncProbeForTesting，避免桌面歌词周期定时器残留。两文件复测 5 项全通过，单独分析无问题 |
-| V20 | S21 / AC-19 | 远端 | git ls-remote origin 和 Actions push 记录 | SHA 一致 | 未执行 |
+| V20 | S21 / AC-19 | 远端 | git ls-remote origin 和 Actions push 记录 | SHA 一致 | 771bc456 推送成功，fork 暂停期间未自动构建。解除后在注释更新 98cd0e1f 手动构建 #10 成功，原 push 条件未达成 |
 
 ### 验证矩阵
 

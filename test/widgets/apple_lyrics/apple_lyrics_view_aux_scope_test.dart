@@ -103,6 +103,28 @@ void main() {
     expect(state.auxAnimatingForTest as bool, isFalse, reason: '稳态不应继续推进');
   });
 
+  testWidgets('allLines + 居中/置右：上下文行副行绘制不抛异常', (tester) async {
+    // LineRenderer 副行 TextPainter 的 textAlign 必须在 layout 前写入：
+    // 居中/置右在 layout 后改 textAlign 会 markNeedsLayout，下一帧 paint
+    // 抛「几何未计算」并中断整层后续行绘制（上下文行消失/错乱）。
+    await LyricPreferences.instance.setAuxScope(LyricAuxScope.allLines);
+    await LyricPreferences.instance.setUseGaussianBlur(false);
+    for (final position in [LyricPosition.center, LyricPosition.right]) {
+      await LyricPreferences.instance.setLyricPosition(position);
+      final pos = ValueNotifier<Duration>(Duration.zero);
+      addTearDown(pos.dispose);
+      final state = await mount(tester, pos);
+      await settle(tester);
+      expectAuxProgress(state, <double>[1, 1, 1, 1]);
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: '位置 ${position.name} 下非当前行副行不得抛绘制异常',
+      );
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('hidePlayed：切行后已播行副行收回到 0', (tester) async {
     await LyricPreferences.instance.setAuxScope(LyricAuxScope.hidePlayed);
     final pos = ValueNotifier<Duration>(Duration.zero);
@@ -204,10 +226,9 @@ void main() {
         (int lineIndex, int blurLevel, DuetAlignment align) async => makeImage();
 
     await LyricPreferences.instance.setUseGaussianBlur(true);
-    // 第 1 次 pump：偏好通知 → 重建 → 触发异步请求；
-    // 后续 pump：请求完成后的 setState → 模糊层进入 widget 树。
+    // 推进烘焙队列的 16ms 节拍，让副行请求有机会执行。
     for (var i = 0; i < 4; i++) {
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
     }
 
     expect(requested, isNotEmpty, reason: '有副行的行必须请求副行模糊图');

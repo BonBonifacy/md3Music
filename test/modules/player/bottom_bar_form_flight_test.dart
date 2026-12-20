@@ -15,7 +15,6 @@
 // （MiniPlayer / SecondaryMiniPlayer / BottomBarMorphOverlay）、壳层
 // （ResponsiveScaffold / ResponsiveShell / PrimaryPagePersistentBar）与登记簿
 // 全部是生产实现，形态信号走 `ResponsiveShell.onPageRouteEvent` 的真实链路。
-import 'dart:async' show Zone;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -841,7 +840,7 @@ class _FlightHostState extends State<_FlightHost> with TickerProviderStateMixin 
           key: _shellKey,
           visibleTabs: _tabs,
           selectedIndex: _selectedIndex,
-          pageBuilder: (_) => const _LevelOnePage(),
+          pageBuilder: (_, _) => const _LevelOnePage(),
           persistentBarBuilder: (tabId) =>
               PrimaryPagePersistentBar(tabId: tabId),
           // 与生产同一条推迟上报：底栏收起/侧栏收起跟随它，形态交棒与它解耦。
@@ -926,23 +925,12 @@ class _BarlessPage extends StatelessWidget {
 
 // ───────────────────────── 用例 ─────────────────────────
 
-/// 在 FakeAsync 时区**外**预热桌面歌词单例。
-///
-/// `DesktopLyricService` 的构造器会启动 5s 周期巡检 Timer
-/// （`_startNativeSyncProbe`），它在哪个用例的 FakeAsync 区内首次被构造，那个
-/// 用例收尾就会被判「A Timer is still pending」。整文件跑时由首个用例（push，
-/// 基线存量失败，勿动）吸收；单独跑横屏组时则会落在新用例上。这里把首次构造
-/// 挪到根 Zone（真实 Timer 不参与用例收尾的 pending 检查），只给需要单独可跑
-/// 的横屏用例调用 —— 整文件跑时单例已存在，本调用是空操作，既有失败集合不变。
-void _prewarmDesktopLyricServiceOutsideFakeAsync() {
-  Zone.root.run<void>(() => DesktopLyricService.instance);
-}
-
 void main() {
   late _FakePlayer player;
   late CarModeProvider carMode;
 
   setUp(() {
+    DesktopLyricService.instance.cancelNativeSyncProbeForTesting();
     SharedPreferences.setMockInitialValues(<String, Object>{});
     kBottomBarFormProgress.value = 0.0;
     kSecondaryPlayerEnabled.value = true;
@@ -1155,7 +1143,6 @@ void main() {
     // （hideRailNavigation 不读 kHideNavBarOnSecondaryPages）。旧实现把 rail 当
     // 瞬时 Offstage、恒不顺延窗口 → rail 半滑出时交棒，胶囊 trackW/停靠位当场
     // 跳变（真机横屏报障）。竖屏开关关掉也不能影响横屏的顺延。
-    _prewarmDesktopLyricServiceOutsideFakeAsync();
     kHideNavBarOnSecondaryPages.value = false;
     final key = await pumpHost(tester, railLayout: true);
     await tester.tap(find.text('push'));
@@ -1176,7 +1163,6 @@ void main() {
   });
 
   testWidgets('横屏对照组：竖屏关掉「二级页收底栏」后无导航栏动画，不顺延窗口', (tester) async {
-    _prewarmDesktopLyricServiceOutsideFakeAsync();
     kHideNavBarOnSecondaryPages.value = false;
     final key = await pumpHost(tester);
     await tester.tap(find.text('push'));
@@ -1199,7 +1185,6 @@ void main() {
     // 本用例在**真 rail 几何**（横屏视口，ResponsiveScaffold 真建 rail）下
     // 逐帧录制，断言：① 浮层左缘全程不越入 rail 在场区；② rail 静止在场期
     // 浮层贴 rail 留白（不提前全宽）；③ 交棒差 ≤2px（端点守恒不减）。
-    _prewarmDesktopLyricServiceOutsideFakeAsync();
     await pumpHost(tester, railLayout: true, size: _kPhoneLandscape);
     final boot = _record(tester, 'LAND-boot');
     debugPrint('[LAND] boot resident=${_fmtR(boot.residentRect)}');
@@ -1983,6 +1968,7 @@ void main() {
 
     final xs = <double>[];
     final vs = <double?>[];
+    final widths = <double>[];
     await tester.tap(find.text('push'));
     for (var i = 0; i < 260; i++) {
       await tester.pump(const Duration(milliseconds: 6));
@@ -1992,7 +1978,12 @@ void main() {
           .isEmpty) {
         continue;
       }
-      xs.add(_titleGlyphLeft(tester, find.byType(BottomBarMorphOverlay)));
+      final overlay = find.byType(BottomBarMorphOverlay);
+      xs.add(_titleGlyphLeft(tester, overlay));
+      widths.add(tester.getSize(find.descendant(
+        of: overlay,
+        matching: find.text(_kLongTitle),
+      ).first).width);
       vs.add(_overlayFormT(tester));
     }
     await tester.pumpAndSettle();
@@ -2029,21 +2020,16 @@ void main() {
         reason: '交棒末帧必须与胶囊真身同姿（旧实现靠硬切 textAlign 才凑到，'
             '现改由连续 Align 承担）');
 
-    // ② 无对齐台阶（K1 重推）：相邻帧位移不得超过「自然运动上界」——旧实现
-    //    （`textAlign` 在 t=0.5 硬切）长标题下会在中段多出一帧 5.5px 的台阶。
-    //    K1 把可见形变压进窗口开头 260ms，逐帧自然位移按 590/260 放大到
-    //    ≈2.3px（曲线最陡处），故上界从固定 1px 改为**按曲线/时长推导**的值；
-    //    允许**至多一处**超界（ellipsis 台阶，见 ③，实测 7.01px 独占最大）。
-    expect(secondMax, lessThanOrEqualTo(naturalBound + 0.5),
-        reason: '出现额外台阶：次大相邻位移 ${secondMax.toStringAsFixed(2)}px > '
-            '自然运动上界 ${(naturalBound + 0.5).toStringAsFixed(2)}px'
-            '（TextAlign 硬切回归会在这里多出一帧 5.5px 台阶）');
-
-    // ③ 已知残留（成因与 ② 不同，别混为一谈）：`TextOverflow.ellipsis` 截断
-    //    以**字符**为粒度，行宽在末尾随盒宽跳一级（实测 Δ行宽 14.25px），
-    //    对齐插值把它放大成 t·Δ/2 ≈ 7px 的末段位移。它是 ellipsis 的固有权
-    //    重（旧实现同样有 7.19px），本次只钉上界防劣化，如实记录不假装已消除。
-    //    （K1 后它落在可见进度 ≈0.96 处，仍是**单帧**一次跳变，量级未变。）
+    // 两端都有歌词按钮，标题在形变中可能跨过多个省略号截断边界。
+    // Align 从左对齐过渡到居中，行宽跳变贡献的位移为 -t·Δ宽/2。
+    // 逐帧扣除实测行宽变化，仍能检测 textAlign 硬切造成的额外位移。
+    for (var i = 1; i < xs.length; i++) {
+      final widthDelta = widths[i] - widths[i - 1];
+      final motion = xs[i] - xs[i - 1] + vs[i]! * widthDelta / 2;
+      expect(motion.abs(), lessThanOrEqualTo(naturalBound + 0.5),
+          reason: '第 $i 帧扣除行宽变化后仍有额外位移');
+    }
+    // 同时约束实际可见的单帧位移，含截断边界。
     expect(maxStep, lessThan(8.0),
         reason: '末段截断边界位移上界（实测 ${maxStep.toStringAsFixed(2)}px，旧实现 7.19px）');
     expect(vs.first, 0.0, reason: '起飞首帧可见形变进度必须精确贴 0（交棒无痕）');

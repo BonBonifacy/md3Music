@@ -21,6 +21,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:md3music/core/services/desktop_lyric_service.dart';
 import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -396,7 +397,7 @@ class _BarFormHarnessState extends State<_BarFormHarness>
           key: _shellKey,
           visibleTabs: _tabs,
           selectedIndex: _selectedIndex,
-          pageBuilder: (_) => const _LevelOnePage(),
+          pageBuilder: (_, _) => const _LevelOnePage(),
           persistentBarBuilder: (tabId) =>
               PrimaryPagePersistentBar(tabId: tabId),
           onSecondaryRouteChanged: _onSecondaryReport,
@@ -452,6 +453,7 @@ void main() {
   late CarModeProvider carMode;
 
   setUp(() {
+    DesktopLyricService.instance.cancelNativeSyncProbeForTesting();
     SharedPreferences.setMockInitialValues(<String, Object>{});
     kBottomBarFormProgress.value = 0.0;
     kSecondaryPlayerEnabled.value = true;

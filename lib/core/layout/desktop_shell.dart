@@ -9,6 +9,7 @@ import '../../modules/search/search_page.dart';
 import '../../providers/tab_config_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/resizable_splitter.dart';
+import '../navigation/back_target_registry.dart';
 import '../utils/app_text_context_menu.dart';
 import 'adaptive_navigator.dart';
 import 'page_layout.dart';
@@ -49,7 +50,9 @@ class DesktopShell extends StatefulWidget {
   final ValueChanged<int> onDestinationSelected;
 
   /// 由 tabId 构建该 Tab 的根页面（复用 `_MainLayout._buildPageForTab`）。
-  final Widget Function(String tabId) pageBuilder;
+  /// 第二参 activationCount = 该 tab 被切到的次数（issue #279）：壳层递增后
+  /// 传给 `ContentEntrance.replayToken`，让切回已保活的 tab 也重播入场动画。
+  final Widget Function(String tabId, int activationCount) pageBuilder;
 
   /// 复用主布局的 rail 目标（图标 + 文字），侧栏据此渲染，零新增映射。
   final List<NavigationRailDestination> railDestinations;
@@ -97,11 +100,20 @@ class DesktopShellState extends State<DesktopShell> {
   /// 双栏 Tab 的右侧详情面板 Navigator（按 tabId 保存），供返回键驱动。
   final Map<String, GlobalKey<NavigatorState>> _detailKeys = {};
 
+  /// 各 tab 中央栈 / 详情栈的只读栈顶跟踪（预测性返回解析器读取）。
+  final Map<String, RouteStackObserver> _tabStackObservers = {};
+  final Map<String, RouteStackObserver> _detailStackObservers = {};
+
   /// 双栏 Tab 详情面板的前进历史（按 tabId 保存），供工具栏「前进」。
   final Map<String, ForwardHistory> _forwardHistories = {};
 
   /// 已访问过的 Tab（首次访问才构建其 Navigator，之后 IndexedStack 保活）。
   final Set<String> _visited = {};
+
+  /// 各 tab 被切到的次数（issue #279）：每次切到该 tab 递增，作为
+  /// `ContentEntrance.replayToken` 传入 pageBuilder —— IndexedStack 保活让已
+  /// 访问过的 tab 不再重建，令牌变化才让入场动画在每次切回时重播。
+  final Map<String, int> _activationCounters = {};
 
   double _sidebarWidth = _kDefaultSidebar;
   int _sidebarWidthLoadVersion = 0;
@@ -185,6 +197,12 @@ class DesktopShellState extends State<DesktopShell> {
         });
       }
       _markVisited();
+      // 切 tab：递增新 tab 的入场重播令牌（见 [_activationCounters]）。
+      final entering = widget.visibleTabs;
+      final inIdx = widget.selectedIndex.clamp(0, entering.length - 1);
+      final enteringId = entering[inIdx].id;
+      _activationCounters[enteringId] =
+          (_activationCounters[enteringId] ?? 0) + 1;
     }
   }
 
@@ -201,6 +219,23 @@ class DesktopShellState extends State<DesktopShell> {
     final idx = widget.selectedIndex;
     if (idx < 0 || idx >= widget.visibleTabs.length) return null;
     return widget.visibleTabs[idx].id;
+  }
+
+  NavigatorState? get activeDetailNavigator {
+    final tabId = _currentTabId();
+    return tabId == null ? null : _detailKeys[tabId]?.currentState;
+  }
+
+  Route<dynamic>? get activeDetailTopRoute {
+    final tabId = _currentTabId();
+    return tabId == null ? null : _detailStackObservers[tabId]?.topRoute;
+  }
+
+  NavigatorState? get activeCentralNavigator => _activeNav();
+
+  Route<dynamic>? get activeCentralTopRoute {
+    final tabId = _currentTabId();
+    return tabId == null ? null : _tabStackObservers[tabId]?.topRoute;
   }
 
   /// 供根 [PopScope] 调用与工具栏返回键：优先回退当前 Tab 的详情面板栈
@@ -373,7 +408,10 @@ class DesktopShellState extends State<DesktopShell> {
       ),
       child: Navigator(
         key: _navKey(tabId),
-        observers: [ForwardHistoryObserver(onChanged: _onNavChanged)],
+        observers: [
+          ForwardHistoryObserver(onChanged: _onNavChanged),
+          _tabStackObservers.putIfAbsent(tabId, RouteStackObserver.new),
+        ],
         onGenerateRoute: (settings) => MaterialPageRoute(
           settings: settings,
           builder: (_) => _kTwoPaneTabs.contains(tabId)
@@ -381,7 +419,12 @@ class DesktopShellState extends State<DesktopShell> {
               // 由外壳注入的 key 驱动返回键，前进历史观察者刷新可用态并记录
               // 前进历史（供侧键「前进」）。
               ? DesktopTwoPane(
-                  master: widget.pageBuilder(tabId),
+                  // 入场重播令牌（issue #279）：切 tab 时壳层递增，切回已保活
+                  // 的 tab 也重播入场动画。
+                  master: widget.pageBuilder(
+                    tabId,
+                    _activationCounters[tabId] ?? 0,
+                  ),
                   detailKey: _detailKey(tabId),
                   history: _forwardHistory(tabId),
                   detailObservers: [
@@ -389,9 +432,16 @@ class DesktopShellState extends State<DesktopShell> {
                       onChanged: _onNavChanged,
                       history: _forwardHistory(tabId),
                     ),
+                    _detailStackObservers.putIfAbsent(
+                      tabId,
+                      RouteStackObserver.new,
+                    ),
                   ],
                 )
-              : widget.pageBuilder(tabId),
+              : widget.pageBuilder(
+                  tabId,
+                  _activationCounters[tabId] ?? 0,
+                ),
         ),
       ),
     );
