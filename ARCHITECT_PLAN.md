@@ -88,6 +88,10 @@ AC-20 保留设置页预测返回、下载入口和歌曲署名及下载元数�
 
 首轮 Flutter 1104 通过、17 跳过、25 失败。胶囊已显示歌词按钮，过渡层仍收起按钮导致标题横跳 20px。S22 增加两端等宽占位，长标题逐帧扣除实测省略截断宽度变化，并保留实际位移上限。发现页编辑用例固定基础五模块，独立默认布局测试仍覆盖概念卡片。同步安全提示文案断言、歌词烘焙计时及桌面歌词定时器清理。
 
+### 2026-12-21 续同步
+
+Ready。以 a57f1804 的第二父提交 184fba8d 为公开快照基线，合入 265be2f0。AC-23 保留下载入口与 Android 停止回执保护，接入上游频谱缓冲复用、AutoMix 和歌词更新。AC-24 核对双亲、远端和同 SHA 的 push 构建。
+
 ## ⚙️ Pre-requisites & Hidden Dependencies
 
 沿用 V03 的 Rust、NDK 和 Flutter 环境。三份上游库冲突，i686 也需一同重建，防止旧库缺少新路由。仅在编译及导出检查通过后替换库。上游附带的空白问题与本地调整分开检查。
@@ -114,6 +118,10 @@ AC-20 保留设置页预测返回、下载入口和歌曲署名及下载元数�
 12 月 5 日的验证使用仓库根目录、PowerShell 和已缓存的 Flutter 3.47.9（Dart 3.13.7）。README 的 Rust 版本由 `kugou_api_server/rust/rust-toolchain.toml` 和 `build_desktop.ps1` 确认。Windows 玻璃效果涉及首屏就绪和空闲计时，使用 `glass_layer_startup_test.dart` 验证启用与超时路径。
 
 12 月 6 日沿用 Flutter 3.47.9 和现有锁文件。本轮图标模式从 `SettingsRepository` 读取，通过 `com.md3music.md3music/app_icon` 调用 Android 的别名切换。图标测试覆盖模式、预览资源和别名的对应关系，Android 构建验证资源打包。
+
+### 2026-12-21 续同步
+
+停止期间可能重新启动。停止轮询后同步释放本次 Dart 输出缓冲，收到停止回执后仅释放旧 Rust 状态。远端分叉时停止推送并重新核对。
 
 ## 🗺️ Step-by-Step Execution Roadmap
 
@@ -213,13 +221,23 @@ AC-20 保留设置页预测返回、下载入口和歌曲署名及下载元数�
 
 - [x] S22 在 settings_page.dart、kugou_api_client.dart 和 lib.rs 合并双方入口，满足 AC-20。
 - [x] S23 在 kugou_api_server/rust 编译并核验四 ABI，满足 AC-21。
-- [ ] S24 推送已验证的合并并检查工作流，满足 AC-22。
+- [x] S24 推送已验证的合并并检查工作流，满足 AC-22。
 
 | 步骤 | 依赖 | 文件或符号 | 实施要点与契约 | 完成条件 | 验证编号 |
 | --- | --- | --- | --- | --- | --- |
 | S22 | 无 | openDownloads、getDownloadMetadataByAlbumAudioId | 保留上游新布局和 fork 接口 | 分析无错误、回归通过 | V21 |
 | S23 | S22 源码 | android/app/src/main/jniLibs | 按 V03 构建 | 四架构导出完整 | V22 |
 | S24 | S22、S23 | origin/rust-local-force-fork | 快进推送，分叉则复核 | 运行关联新提交 | V23 |
+
+### 2026-12-21 续同步
+
+- [x] S25 在 spectrum_service.dart 与 apple_lyrics_view_aux_scope_test.dart 解决冲突并回归，满足 AC-23。
+- [ ] S26 将双亲合并推送至 origin/rust-local-force-fork，满足 AC-24。
+
+| 步骤 | 依赖 | 文件或符号 | 实施要点与契约 | 完成条件 | 验证编号 |
+| --- | --- | --- | --- | --- | --- |
+| S25 | 预演树 c9117329 | _stopCaptureAndReleaseFfi | 分离缓冲与原生状态的生命周期 | 回归通过 | V24 |
+| S26 | S25 | rust-local-force-fork | 快进推送 | 分支与构建一致 | V25 |
 
 ## 🧪 Verification & Testing Strategy
 
@@ -229,7 +247,7 @@ AC-20 保留设置页预测返回、下载入口和歌曲署名及下载元数�
 | --- | --- | --- | --- | --- | --- |
 | V21 | S22 / AC-20 | Flutter 接口及交互 | 根目录 PowerShell 执行 flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings 和 flutter test --no-pub，覆盖变更测试与下载 | 无错误 | 通过。140 个测试文件中 1291 项通过、17 项跳过。分析 0 错误、43 警告。依赖锁离线校验通过。与预演树比较无新增空白问题，保留上游三个文件的空白提示 |
 | V22 | S23 / AC-21 | 原生库漂移 | 按 V03 的目标配置执行 cargo +1.95.0 test --locked、build --locked --release 与 llvm-readelf、llvm-nm | 四 ABI 接口齐全 | 146 项通过，7 项忽略。四库各 19 个导出与原库一致，两份 64 位库 LOAD 段按 16 KiB 对齐 |
-| V23 | S24 / AC-22 | 发布 | 根目录 git ls-remote origin 并查 Actions | SHA 相同 | 未执行 |
+| V23 | S24 / AC-22 | 发布 | 根目录 git ls-remote origin 并查 Actions | SHA 相同 | a57f1804 已推送，[构建 #11](https://github.com/BonBonifacy/md3Music/actions/runs/50611205974) 成功 |
 
 ### 2026-12-13 验证矩阵
 
@@ -315,3 +333,14 @@ flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
 flutter test --no-pub --reporter expanded --concurrency=4 test/core/services/app_icon_service_test.dart test/widgets/full_player_landscape_controls_test.dart test/modules/settings/settings_navigation_test.dart test/modules/settings/settings_transition_test.dart test/modules/download/download_page_test.dart
 flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings test/widgets/full_player_landscape_controls_test.dart
 ```
+
+### 2026-12-21 同步验证
+
+| 验证编号 | 对应步骤与验收项 | 场景或风险 | 工作目录与命令或操作 | 预期结果 | 状态与证据 |
+| --- | --- | --- | --- | --- | --- |
+| V24 | S25 / AC-23 | 频谱、下载和上游变更 | 根目录 PowerShell 按 V21 分析并运行变更测试和 fork 回归 | 无错误及失败 | Flutter 3.47.9 离线锁检查通过，分析 0 错误、43 警告。62 个文件 744 项通过，AutoMixEqProcessorTest 另有 3 项 JVM 测试通过 |
+| V25 | S26 / AC-24 | 远端同步 | 根目录 git log -1、git ls-remote origin 和 Actions | 双亲正确、同 SHA 触发 | 未执行 |
+
+首轮 730 项通过、14 项失败。按 DiscoverGridMetrics.gridHorizontalPadding 将网格期望改为左右各 32，保留整行容器左右各 16。平台模拟在 Widget 测试返回前恢复，横屏布局测试通过偏好关闭听歌记录，避免退出时触发数据库计时器。复测见 V24。
+
+SDK 原路径已失效。校验官方 SHA-256 后解压到 .tooling/flutter。根目录 PowerShell 设置 PUB_CACHE 为 .tooling/pub-cache 的绝对路径，使用 .tooling/flutter/bin/flutter.bat 运行 V21 命令。EQ 测试用 JDK 21、Media3 common 1.4.1、Guava 33.2.1-android、Android 36 和 JUnit 4.13.2 独立编译后通过 JUnitCore 执行。未在本地运行完整 Android 工程。

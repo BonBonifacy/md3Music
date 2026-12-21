@@ -93,6 +93,13 @@ class SpectrumService with WidgetsBindingObserver {
   // 仅 Android 使用；Windows 暂走原有 C++ WASAPI + MethodChannel 路径（Phase 3 迁移）。
   DynamicLibrary? _spectrumLib;
 
+  // 复用 FFI 符号与 native 输出缓冲：轮询以 ≈43fps 运行，原实现每帧都
+  // lookupFunction + calloc/free 两块缓冲（每秒近百次原生堆分配/释放）。
+  _SpectrumPollFrameDart? _pollFrameFn;
+  _SpectrumDropDart? _dropStateFn;
+  Pointer<Double>? _ffiBandsPtr;
+  Pointer<Float>? _ffiFeaturesPtr;
+
   Pointer<Void>? _ffiState;
   Timer? _pollTimer;
 
@@ -111,6 +118,18 @@ class SpectrumService with WidgetsBindingObserver {
     if (!_isAndroid) return false;
     try {
       _spectrumLib ??= DynamicLibrary.open(_spectrumLibraryName);
+      // 符号解析一次即可，之后轮询直接调用缓存的函数指针。
+      _pollFrameFn ??= _spectrumLib!
+          .lookupFunction<_SpectrumPollFrameC, _SpectrumPollFrameDart>(
+            'spectrum_poll_frame',
+          );
+      _dropStateFn ??= _spectrumLib!
+          .lookupFunction<_SpectrumDropC, _SpectrumDropDart>(
+            'spectrum_drop_state',
+          );
+      // 输出缓冲随会话常驻，_stopCaptureAndReleaseFfi 时释放。
+      _ffiBandsPtr ??= calloc<Double>(40);
+      _ffiFeaturesPtr ??= calloc<Float>(20);
       _ffiState = _spectrumLib!
           .lookupFunction<_SpectrumInitC, _SpectrumInitDart>('spectrum_init')();
       DiagnosticLogger.instance.info('[Spectrum] FFI state initialized');
@@ -125,49 +144,39 @@ class SpectrumService with WidgetsBindingObserver {
   /// 由 [_pollTimer] 以 ≈43fps 调用。仅在 Android + _isAndroid 时执行。
   void _pollFfiFrame() {
     if (!_running || _gateZero || _ffiState == null || _ffiState == Pointer<Void>.fromAddress(0)) return;
-    final lib = _spectrumLib;
-    if (lib == null) return;
+    final pollFn = _pollFrameFn;
+    final bandsPtr = _ffiBandsPtr;
+    final featuresPtr = _ffiFeaturesPtr;
+    if (pollFn == null || bandsPtr == null || featuresPtr == null) return;
 
-    final pollFn = lib.lookupFunction<_SpectrumPollFrameC, _SpectrumPollFrameDart>(
-      'spectrum_poll_frame',
-    );
+    final hasNew = pollFn(_ffiState!, bandsPtr, featuresPtr);
+    if (!hasNew) return;
 
-    // 为 FFI 输出分配 native 内存（每帧复用，不释放）
-    final bandsPtr = calloc<Double>(40);
-    final featuresPtr = calloc<Float>(20);
-    try {
-      final hasNew = pollFn(_ffiState!, bandsPtr, featuresPtr);
-      if (!hasNew) return;
-
-      _lastFftAt = DateTime.now();
-      if (_simulated) {
-        DiagnosticLogger.instance.info('[Spectrum] real FFT resumed (FFI)');
-        _stopSimulated();
-      }
-
-      // 读出 bands → _nativeBuf
-      if (_nativeBuf.length != 40) {
-        _nativeBuf = List<double>.filled(40, 0.0);
-      }
-      for (int i = 0; i < 40; i++) {
-        _nativeBuf[i] = bandsPtr[i].clamp(0.0, 1.0).toDouble();
-      }
-      final bands = _resample(_nativeBuf, bandCount);
-      _emitFrame(bands);
-
-      // 读出 features → _featureBuf
-      _lastFeatureAt = DateTime.now();
-      if (_featureBuf.length != 20) {
-        _featureBuf = List<double>.filled(20, 0.0);
-      }
-      for (int i = 0; i < 20; i++) {
-        _featureBuf[i] = featuresPtr[i].toDouble();
-      }
-      if (!_featuresController.isClosed) _featuresController.add(_featureBuf);
-    } finally {
-      calloc.free(bandsPtr);
-      calloc.free(featuresPtr);
+    _lastFftAt = DateTime.now();
+    // 读出 bands → _nativeBuf
+    if (_nativeBuf.length != 40) {
+      _nativeBuf = List<double>.filled(40, 0.0);
     }
+    for (int i = 0; i < 40; i++) {
+      _nativeBuf[i] = bandsPtr[i].clamp(0.0, 1.0).toDouble();
+    }
+    final bands = _resample(_nativeBuf, bandCount);
+
+    // 读出 features → _featureBuf
+    _lastFeatureAt = DateTime.now();
+    if (_featureBuf.length != 20) {
+      _featureBuf = List<double>.filled(20, 0.0);
+    }
+    for (int i = 0; i < 20; i++) {
+      _featureBuf[i] = featuresPtr[i].toDouble();
+    }
+    // 同步监听器可能停止采集，须在分发前完成两块缓冲的读取。
+    if (_simulated) {
+      DiagnosticLogger.instance.info('[Spectrum] real FFT resumed (FFI)');
+      _stopSimulated();
+    }
+    _emitFrame(bands);
+    if (!_featuresController.isClosed) _featuresController.add(_featureBuf);
   }
 
   /// 停止本次采集并在 Android 插件停止使用指针后释放对应的 FFI 状态。
@@ -175,17 +184,26 @@ class SpectrumService with WidgetsBindingObserver {
     _pollTimer?.cancel();
     _pollTimer = null;
     final state = _ffiState;
-    final lib = _spectrumLib;
+    final dropState = _dropStateFn;
     _ffiState = null;
+    // 等待停止回执前释放轮询独占的缓冲，避免误释放重启后的新缓冲。
+    final bandsPtr = _ffiBandsPtr;
+    if (bandsPtr != null) {
+      calloc.free(bandsPtr);
+      _ffiBandsPtr = null;
+    }
+    final featuresPtr = _ffiFeaturesPtr;
+    if (featuresPtr != null) {
+      calloc.free(featuresPtr);
+      _ffiFeaturesPtr = null;
+    }
     if (_hasNativeCapture) {
       final stopped = await _stopNative();
       if (_isAndroid && !stopped) return;
     }
-    if (state == null || state == nullptr || lib == null) return;
+    if (state == null || state == nullptr || dropState == null) return;
     try {
-      lib.lookupFunction<_SpectrumDropC, _SpectrumDropDart>(
-        'spectrum_drop_state',
-      )(state);
+      dropState(state);
     } catch (_) {}
   }
 

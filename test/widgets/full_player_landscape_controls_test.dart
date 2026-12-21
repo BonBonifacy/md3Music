@@ -224,7 +224,11 @@ Future<void> _runPlayerTest(
   final originalDevicePixelRatio = tester.view.devicePixelRatio;
   tester.view.physicalSize = viewport;
   tester.view.devicePixelRatio = 1;
-  SharedPreferences.setMockInitialValues(initialPrefs);
+  // 横屏布局用例不写入真实听歌记录，避免退出时遗留数据库计时器。
+  SharedPreferences.setMockInitialValues({
+    ...initialPrefs,
+    'settings_listen_stats_recording_enabled': false,
+  });
   _mockPlatformChannels(windowTrayCalls: windowTrayCalls);
   KugouProvider.restoreLyric = (_) async => const KugouLyric(
     content: '[00:00.00]test lyric',

@@ -1,6 +1,8 @@
 // 发现页 Launcher 编辑态回归：进入/退出编辑、长按拖动占位与让位、取消回弹、
 // 尺寸档位切换、隐藏与撤销、每模块卡片 UI 开关。
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
@@ -356,7 +358,7 @@ void main() {
     expect(loaded.sizeOf(DiscoverSection.daily), DiscoverSectionSize.large);
     expect(loaded.sizeOf(DiscoverSection.newSongs), DiscoverSectionSize.wide);
     final dailyRect = _slotRect(tester, DiscoverSection.daily);
-    final cell = (420 - 32 - 36) / 4;
+    final cell = (420 - 64 - 36) / 4;
     expect(dailyRect.width, closeTo(cell * 2 + 12, 0.5));
     expect(dailyRect.height, closeTo(cell * 2 + 12, 0.5));
     expect(tester.takeException(), isNull);
@@ -598,9 +600,9 @@ void main() {
     final h = _Harness(tester, _FakeKugou());
     await h.pump(width: 420, height: 2400);
     await _enterEditing(tester);
-    final cell = (420 - 32 - 36) / 4; // 88
+    final cell = (420 - 64 - 36) / 4; // 80
     final wideH = cell;
-    final large = cell * 2 + 12; // 188
+    final large = cell * 2 + 12; // 172
     final songsBefore = _slotRect(tester, DiscoverSection.newSongs);
     expect(songsBefore.width, closeTo(large, 0.5));
     expect(songsBefore.height, closeTo(wideH, 0.5));
@@ -608,7 +610,7 @@ void main() {
     expect(handle, findsOneWidget);
     final gesture = await tester.startGesture(tester.getCenter(handle));
     await tester.pump();
-    // 只往下拖 40：高从 88 变 128，宽保持 188 —— 实时变形预览，不落盘。
+    // 只往下拖 40：高从 80 变 120，宽保持 172 —— 实时变形预览，不落盘。
     await gesture.moveBy(const Offset(0, 40));
     await tester.pump();
     final preview = find.byKey(const ValueKey('discover-resize-preview'));
@@ -621,13 +623,13 @@ void main() {
     final loading = await DiscoverSectionConfig.load();
     expect(loading.sizes.containsKey(DiscoverSection.newSongs), isFalse,
         reason: '拖动预览期间不应写配置');
-    // 再往下拖到总位移 100：高 188，最近档位大 2×2。
+    // 再往下拖到总位移 100：高 172，最近档位大 2×2。
     await gesture.moveBy(const Offset(0, 60));
     await tester.pump();
     rect = tester.getRect(preview);
     expect(rect.height, closeTo(large, 0.6));
     expect(rect.width, closeTo(large, 0.6));
-    // 往右再拖 30：宽能继续超过 2×2 上限时有夹取（188 是上限），不崩。
+    // 往右再拖 30：宽能继续超过 2×2 上限时有夹取（172 是上限），不崩。
     await gesture.moveBy(const Offset(30, 0));
     await tester.pump();
     await gesture.up();
@@ -665,6 +667,164 @@ void main() {
     await h.settleTimers();
   });
 
+  testWidgets('全平台 FM 卡片视觉宽度与四矩形网格总宽度一致', (tester) async {
+    for (final platform in [TargetPlatform.android, TargetPlatform.windows]) {
+      SharedPreferences.setMockInitialValues({});
+      debugDefaultTargetPlatformOverride = platform;
+      var config = const DiscoverSectionConfig(hidden: {});
+      for (final s in [
+        DiscoverSection.daily,
+        DiscoverSection.newSongs,
+        DiscoverSection.newAlbums,
+        DiscoverSection.homeDiscover,
+      ]) {
+        config = config.withSize(s, DiscoverSectionSize.wide);
+      }
+      await config.save();
+      final h = _Harness(tester, _FakeKugou());
+      await h.pump(width: 420, height: 2400);
+      final fmCard = find
+          .descendant(
+            of: find.byType(PersonalFmSection),
+            matching: find.byType(Material),
+          )
+          .first;
+      final fmRect = tester.getRect(fmCard);
+      final dailyRect = _slotRect(tester, DiscoverSection.daily);
+      final songsRect = _slotRect(tester, DiscoverSection.newSongs);
+      expect(fmRect.left, closeTo(dailyRect.left, 0.5), reason: '$platform 左缘');
+      expect(fmRect.right, closeTo(songsRect.right, 0.5), reason: '$platform 右缘');
+      expect(
+        fmRect.width,
+        closeTo(songsRect.right - dailyRect.left, 0.5),
+        reason: '$platform 网格总宽度',
+      );
+      await h.settleTimers();
+    }
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('外形横向选择条支持鼠标左键按住拖动', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      final h = _Harness(tester, _FakeKugou());
+      await h.pump(width: 420, height: 2400);
+      tester
+          .widget<DiscoverSectionsSliver>(find.byType(DiscoverSectionsSliver))
+          .onEdit();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('discover-more-personalFm')));
+      await tester.pumpAndSettle();
+      final strip = find.byKey(const ValueKey('discover-shape-strip-personalFm'));
+      final scrollable = find.descendant(
+        of: strip,
+        matching: find.byType(Scrollable),
+      );
+      final position = tester.state<ScrollableState>(scrollable).position;
+      expect(position.pixels, 0);
+      final gesture = await tester.startGesture(
+        tester.getCenter(strip),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      await gesture.moveBy(const Offset(-20, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(-150, 0));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(position.pixels, greaterThan(0), reason: '鼠标左键按住应能左右拖动外形条');
+      expect(tester.takeException(), isNull);
+      await h.settleTimers();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('先拖动排序再调整大小：松手收敛后浮起预览必须移除，不能卡在调整大小状态', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      final h = _Harness(tester, _FakeKugou());
+      await h.pump(width: 420, height: 2400);
+      // 直接触发 onEdit 进入编辑态（页尾在懒加载 sliver 之外，不依赖滚到底部）。
+      tester
+          .widget<DiscoverSectionsSliver>(find.byType(DiscoverSectionsSliver))
+          .onEdit();
+      await tester.pumpAndSettle();
+      // 先做一次排序拖动，确保拖动落位动画控制器已经先创建。
+      final daily = _slotRect(tester, DiscoverSection.daily);
+      final drag = await tester.startGesture(daily.center);
+      await tester.pump(const Duration(milliseconds: 400));
+      await drag.moveBy(const Offset(0, 20));
+      await tester.pump();
+      await drag.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('discover-floating-card')), findsNothing);
+      // 再拖动右下把手调档位：收敛动画结束时必须移除浮起预览。
+      final handle = find.byKey(const ValueKey('discover-resize-handle-newSongs'));
+      final g = await tester.startGesture(tester.getCenter(handle));
+      await tester.pump();
+      await g.moveBy(const Offset(0, 100));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('discover-resize-preview')), findsOneWidget);
+      await g.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('discover-resize-preview')),
+        findsNothing,
+        reason: '拖动落位后再调整大小，松手不能卡住浮起预览',
+      );
+      expect((await DiscoverSectionConfig.load()).sizeOf(DiscoverSection.newSongs),
+          DiscoverSectionSize.large);
+      expect(tester.takeException(), isNull);
+      await h.settleTimers();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('鼠标调整大小时抬起事件丢失：悬停回窗口后自动收尾退出调整状态', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      final h = _Harness(tester, _FakeKugou());
+      await h.pump(width: 420, height: 2400);
+      tester
+          .widget<DiscoverSectionsSliver>(find.byType(DiscoverSectionsSliver))
+          .onEdit();
+      await tester.pumpAndSettle();
+      final handle = find.byKey(const ValueKey('discover-resize-handle-newSongs'));
+      final mouse = await tester.startGesture(
+        tester.getCenter(handle),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await mouse.moveBy(const Offset(0, 100));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('discover-resize-preview')), findsOneWidget);
+      // 模拟鼠标在窗口外松开：不派发 PointerUp，只派发无按键的悬停事件。
+      final state = tester.state<DiscoverSectionsSliverState>(
+        find.byType(DiscoverSectionsSliver),
+      );
+      state.handlePointerHover(
+        const PointerHoverEvent(position: Offset(10, 10), kind: PointerDeviceKind.mouse),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('discover-resize-preview')), findsNothing);
+      expect((await DiscoverSectionConfig.load()).sizeOf(DiscoverSection.newSongs),
+          DiscoverSectionSize.large);
+      expect(tester.takeException(), isNull);
+      await h.settleTimers();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('右下把手：位移不足不改档位；取消回原位不落盘；整行/私人 FM 没有把手', (tester) async {
     final h = _Harness(tester, _FakeKugou());
     await h.pump(width: 420, height: 2400);
@@ -686,7 +846,7 @@ void main() {
     await tester.pump();
     final preview = find.byKey(const ValueKey('discover-resize-preview'));
     expect(preview, findsOneWidget);
-    // 宽已是 2×1 上限（188）不能再变大，高度按位移 +10 跟手。
+    // 宽已是 2×1 上限（172）不能再变大，高度按位移 +10 跟手。
     expect(tester.getSize(preview).width, closeTo(before.width, 0.6));
     expect(tester.getSize(preview).height, closeTo(before.height + 10, 0.6));
     await g.up();
@@ -703,7 +863,7 @@ void main() {
     await c.moveBy(const Offset(0, 100));
     await tester.pump();
     expect(tester.getSize(find.byKey(const ValueKey('discover-resize-preview'))).height,
-        closeTo(188, 0.6));
+        closeTo(172, 0.6));
     await c.cancel();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -770,7 +930,7 @@ void main() {
     final h = _Harness(tester, _FakeKugou());
     await h.pump(width: 420, height: 2400);
     await _enterEditing(tester);
-    final cell = (420 - 32 - 36) / 4; // 88
+    final cell = (420 - 64 - 36) / 4; // 80
     final handle = find.byKey(const ValueKey('discover-resize-handle-daily'));
     expect(handle, findsOneWidget);
     final before = _slotRect(tester, DiscoverSection.daily);
@@ -837,7 +997,7 @@ void main() {
     await tester.pumpAndSettle();
     final loaded = await DiscoverSectionConfig.load();
     expect(loaded.sizeOf(DiscoverSection.daily), DiscoverSectionSize.tall);
-    final cell = (420 - 32 - 36) / 4;
+    final cell = (420 - 64 - 36) / 4;
     final rect = _slotRect(tester, DiscoverSection.daily);
     expect(rect.width, closeTo(cell, 0.5));
     expect(rect.height, closeTo(cell * 2 + 12, 0.5));
