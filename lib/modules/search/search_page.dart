@@ -21,9 +21,9 @@ import '../../core/layout/adaptive_content_grid.dart';
 import '../../core/remote/tv_card_focus.dart';
 import '../../core/remote/tv_scroll_region.dart';
 import '../../core/theme/app_dimens.dart';
+import '../../core/theme/ios_motion.dart';
 import '../../core/utils/app_text_context_menu.dart';
 import '../../core/utils/app_toast.dart';
-import '../../core/utils/tab_snap_physics.dart';
 import '../../providers/theme_provider.dart';
 import '../../providers/player_provider.dart';
 import '../../services/kugou_api/cloud_song_mapper.dart';
@@ -32,6 +32,8 @@ import '../../widgets/glass/glass_controls.dart';
 import '../../widgets/glass/glass_dialog.dart';
 import '../../widgets/glass/glass_dock_crop.dart';
 import '../../widgets/glass/glass_top_mask.dart';
+import '../../widgets/glass/top_bar_frost.dart';
+import '../../core/layout/bottom_chrome_frost.dart';
 import '../../widgets/pinchable_grid_view.dart';
 import '../../widgets/playlist_cover_hero.dart';
 import '../../widgets/scroll_aware_app_bar.dart';
@@ -89,6 +91,9 @@ class _SearchPageState extends State<SearchPage>
   String? _cloudError;
 
   static const _historyKey = 'search_history';
+
+  /// 搜索历史标签组增删时的交叉过渡时长。
+  static const _kHistoryChipAnim = Duration(milliseconds: 250);
 
   @override
   void initState() {
@@ -279,6 +284,9 @@ class _SearchPageState extends State<SearchPage>
         !kugouProvider.hasSearchResultForType(_query, _currentSearchType);
     // 液态玻璃开启时：搜索框外套玻璃胶囊、类型切换行换成底部 Dock 同款样式。
     final bool glass = kLiquidGlassSupported && kLiquidGlassEnabled.value;
+    // 毛玻璃顶栏（与液态玻璃互斥，共用底栏的毛玻璃开关）：栏体透明 + 常驻
+    // 模糊背景层；搜索框回落普通 SearchBar，不再照搬透明胶囊适配。
+    final bool frost = !glass && frostAppBarFloats(context);
     return Scaffold(
       body: SecondaryMiniPlayerHost(
         child: NestedScrollView(
@@ -304,7 +312,7 @@ class _SearchPageState extends State<SearchPage>
                 // 玻璃模式同样置透明:顶栏让位给玻璃搜索框,才能让整帧背景
                 // 捕获把滚动内容折射进输入框胶囊(与底部 Dock 同款透过效果)。
                 backgroundColor:
-                    useBackgroundImage || glass
+                    useBackgroundImage || glass || frost
                     ? Colors.transparent
                     : colorScheme.surface,
                 surfaceTintColor: Colors.transparent,
@@ -313,8 +321,12 @@ class _SearchPageState extends State<SearchPage>
                 // 滚动时会莫名起一道阴影，翻页对比时最刺眼。
                 scrolledUnderElevation: 0,
                 // 液态玻璃：顶栏透明 + 顶部 alpha 渐变遮罩，让下方滚动内容
-                // 从状态栏/工具栏底下透出；关闭玻璃时不挂遮罩，逐像素不变。
-                flexibleSpace: glass ? const GlassTopMask() : null,
+                // 从状态栏/工具栏底下透出；毛玻璃：整条顶栏常驻模糊背景层。
+                flexibleSpace: glass
+                    ? const GlassTopMask()
+                    : frost
+                    ? const TopBarFrostLayer()
+                    : null,
                 // 玻璃模式换成正圆玻璃返回键（本页以路由形态存在时有返回键）；
                 // 关闭时回落 Material 自动 leading，与现状逐像素一致。
                 leading: glassBackLeading(context),
@@ -380,6 +392,7 @@ class _SearchPageState extends State<SearchPage>
                         : tabBar.preferredSize.height,
                     useBackgroundImage: useBackgroundImage,
                     glass: glass,
+                    frost: frost,
                   ),
                 ),
             ];
@@ -502,6 +515,7 @@ class _SearchPageState extends State<SearchPage>
 
   /// 「搜索历史 + 热搜榜单」段:空态与建议态回落共用。
   List<Widget> _buildHistoryAndHotSearch() {
+    final colorScheme = Theme.of(context).colorScheme;
     return [
       if (_searchHistory.isNotEmpty) ...[
         // 三段(历史/热搜/探索)统一段落头:同字号、同内边距、同规格动作按钮。
@@ -523,33 +537,67 @@ class _SearchPageState extends State<SearchPage>
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-          child: Wrap(
-            spacing: AppSpacing.sm,
-            runSpacing: AppSpacing.sm,
-            children: [
-              for (final history in _searchHistory)
-                // tv: 历史词条单停点(OK = 以该词发起搜索)。
-                // 长按删除单条:非 TV 触屏走 GestureDetector;
-                // TV 遥控无长按手势,单条删除暂不覆盖 TV 端。
-                TvCardFocus(
-                  onSelect: () => _searchFromKeyword(history),
-                  debugLabel: 'search-history-$history',
-                  child: GestureDetector(
-                    onLongPress: () => _removeSearchHistoryItem(history),
-                    child: ActionChip(
-                      label: Text(history),
-                      onPressed: () => _searchFromKeyword(history),
-                    ),
-                  ),
-                ),
-            ],
-          ),
+          child: _buildHistoryChips(colorScheme),
         ),
       ],
       HotSearchBoardCard(
         onKeywordTap: _searchFromKeyword,
       ),
     ];
+  }
+
+  /// 搜索历史标签组。
+  ///
+  /// 样式：纯色底、无描边的圆角标签。全局 `chipTheme` 带描边，这里必须在 chip 上
+  /// 显式写 `BorderSide.none` —— 把主题的 side 置 null 会回落 M3 默认描边。
+  ///
+  /// 增删词条时新旧两组标签交叉淡入、整组高度平滑收放（iOS 平滑弹簧）。TV 不做
+  /// 交叉过渡：过渡期新旧两棵树并存，被删词条的焦点停点会多留一小段时间。
+  Widget _buildHistoryChips(ColorScheme colorScheme) {
+    final Widget chips = Wrap(
+      key: ValueKey(_searchHistory.join('\u0001')),
+      spacing: AppSpacing.sm,
+      runSpacing: AppSpacing.sm,
+      children: [
+        for (final history in _searchHistory)
+          // tv: 历史词条单停点(OK = 以该词发起搜索)。
+          // 长按删除单条:非 TV 触屏走 GestureDetector;
+          // TV 遥控无长按手势,单条删除暂不覆盖 TV 端。
+          TvCardFocus(
+            onSelect: () => _searchFromKeyword(history),
+            debugLabel: 'search-history-$history',
+            child: GestureDetector(
+              onLongPress: () => _removeSearchHistoryItem(history),
+              child: ActionChip(
+                label: Text(history),
+                backgroundColor: colorScheme.surfaceContainerHigh,
+                side: BorderSide.none,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                ),
+                onPressed: () => _searchFromKeyword(history),
+              ),
+            ),
+          ),
+      ],
+    );
+    if (kTvBuild) return chips;
+    final Curve curve = IosMotion.curve(IosMotion.smooth, seconds: 0.25);
+    return AnimatedSize(
+      duration: _kHistoryChipAnim,
+      curve: curve,
+      alignment: Alignment.topLeft,
+      child: AnimatedSwitcher(
+        duration: _kHistoryChipAnim,
+        switchInCurve: curve,
+        switchOutCurve: curve,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.topLeft,
+          children: [...previous, if (current != null) current],
+        ),
+        child: chips,
+      ),
+    );
   }
 
   /// 点历史 / 热搜词发起搜索:回填输入框并走统一的 _performSearch。
@@ -561,7 +609,8 @@ class _SearchPageState extends State<SearchPage>
   Widget _buildSearchResults() {
     return TabBarView(
       controller: _tabController,
-      physics: const TabSnapPhysics(),
+      // 一级横滑切底部 tab 优先，子标签改点顶部导航按钮选择。
+      physics: const NeverScrollableScrollPhysics(),
       children: [
         TvScrollRegion(
           memoryKey: 'tv/search-song',
@@ -1537,11 +1586,15 @@ class _TabBarDelegate extends SliverPersistentHeaderDelegate {
   /// （与底部 Dock 同款透过效果；旧版此处垫的不透明 surface 是遮挡来源）。
   final bool glass;
 
+  /// 毛玻璃模式：切换行也铺一条常驻模糊托底栏，与上方顶栏连成一块。
+  final bool frost;
+
   _TabBarDelegate({
     required this.child,
     required this.extent,
     required this.useBackgroundImage,
     required this.glass,
+    required this.frost,
   });
 
   @override
@@ -1555,7 +1608,8 @@ class _TabBarDelegate extends SliverPersistentHeaderDelegate {
     return child != oldDelegate.child ||
         extent != oldDelegate.extent ||
         useBackgroundImage != oldDelegate.useBackgroundImage ||
-        glass != oldDelegate.glass;
+        glass != oldDelegate.glass ||
+        frost != oldDelegate.frost;
   }
 
   @override
@@ -1566,6 +1620,8 @@ class _TabBarDelegate extends SliverPersistentHeaderDelegate {
   ) {
     // 玻璃：不垫任何底色，内容逐帧透出（与壁纸分支同处理）。
     if (glass) return child;
+    // 毛玻璃：切换行铺模糊托底栏，与顶栏同款。
+    if (frost) return BottomChromeFrostBar(child: child);
     final colorScheme = Theme.of(context).colorScheme;
     if (!useBackgroundImage) {
       return Container(color: colorScheme.surface, child: child);

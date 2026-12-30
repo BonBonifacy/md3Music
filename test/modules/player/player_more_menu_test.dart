@@ -51,6 +51,15 @@ void main() {
         );
       });
 
+      test('顶栏音质格对本地歌曲同样可点（不屏蔽 onTap）', () {
+        final seg = RegExp(
+          r'TopBarTrailingSegment _qualityTopBarSegment[\s\S]*?onLongPress',
+        ).firstMatch(source)?.group(0);
+        expect(seg, isNotNull);
+        expect(seg, isNot(contains('isLocal ? null')),
+            reason: '本地歌曲点击音质格也要能打开面板用于投屏');
+      });
+
       test('更多菜单里没有常驻音量条（音量已收进面板）', () {
         expect(
           source.contains('PlayerVolumeBar('),
@@ -94,6 +103,33 @@ void main() {
           isTrue,
           reason: '两份播放页都要能打开同一个面板',
         );
+      });
+
+      test('更多菜单挂载内容黑名单共享入口', () {
+        expect(
+          source.contains("import 'player_blacklist_section.dart';"),
+          isTrue,
+          reason: '两份播放页都要接入同一份黑名单入口组件',
+        );
+        expect(
+          RegExp(
+            r'PlayerBlacklistSection\(\s*'
+            r'song: song,\s*'
+            r'hostContext: rootContext,\s*'
+            r'onCloseMenu: \(\) => Navigator\.pop\(sheetContext\),\s*'
+            r'\)',
+          ).hasMatch(source),
+          isTrue,
+          reason: '合并后的拉黑入口不能只改 MD3 或 AM 其中一边',
+        );
+        final speedIndex = source.indexOf("label: '播放速度'");
+        final blacklistIndex = source.indexOf('PlayerBlacklistSection(');
+        final castIndex = source.indexOf("label: '投屏'");
+        expect(speedIndex, isNonNegative);
+        expect(blacklistIndex, greaterThan(speedIndex));
+        if (castIndex >= 0) {
+          expect(blacklistIndex, lessThan(castIndex));
+        }
       });
     });
   }

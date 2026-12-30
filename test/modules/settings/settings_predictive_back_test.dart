@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import '../../test_helpers/filesystem.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:md3music/core/layout/responsive_layout.dart';
@@ -14,25 +13,15 @@ import 'package:md3music/providers/theme_provider.dart';
 import 'package:md3music/providers/tab_config_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-// path_provider 的平台测试接口，用于隔离设置页初始化时的原生缓存目录查询。
-// ignore: depend_on_referenced_packages
-import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:md3music/core/services/desktop_lyric_service.dart';
 
 import '../../support/back_gesture.dart';
 
-class _TestPaths extends PathProviderPlatform {
-  @override
-  Future<String?> getExternalStoragePath() async =>
-      Directory('tmp/settings-predictive-back-cache').absolute.path;
-}
-
 void main() {
   testWidgets('设置二/三级页可跟手预览、取消回位、提交返回上一级', (tester) async {
     DesktopLyricService.instance.cancelNativeSyncProbeForTesting();
-    final paths = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = _TestPaths();
-    addTearDown(() => PathProviderPlatform.instance = paths);
+
+    useTestPathProvider('settings_predictive_back');
     SharedPreferences.setMockInitialValues({});
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(400, 900);
@@ -105,31 +94,30 @@ void main() {
     expect(appBarText('设置'), findsOneWidget);
     expect(appBarText('播放'), findsNothing);
 
-    // 三级页：再次进二级 → 进三级「屏幕与视频」
+    // 三级页：再次进二级 → 进三级「屏幕、视频与弹幕」
     await tester.tap(find.widgetWithText(ListTile, '播放'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, '屏幕与视频'));
+    await tester.tap(find.widgetWithText(ListTile, '屏幕、视频与弹幕'));
     await tester.pumpAndSettle();
-    expect(appBarText('屏幕与视频'), findsOneWidget);
+    expect(appBarText('屏幕、视频与弹幕'), findsOneWidget);
 
     await sim.start(progress: 0.0);
     await sim.update(progress: 0.5);
     await tester.pump();
     expect(appBarText('播放'), findsOneWidget, reason: '预览下层二级页');
-    expect(appBarText('屏幕与视频'), findsOneWidget, reason: '当前三级页仍在场');
+    expect(appBarText('屏幕、视频与弹幕'), findsOneWidget, reason: '当前三级页仍在场');
 
     await sim.commit();
     await tester.pumpAndSettle();
     expect(appBarText('播放'), findsOneWidget);
-    expect(appBarText('屏幕与视频'), findsNothing);
+    expect(appBarText('屏幕、视频与弹幕'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('Pad 双列：预测手势只预览右栏上一级内容', (tester) async {
     DesktopLyricService.instance.cancelNativeSyncProbeForTesting();
-    final paths = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = _TestPaths();
-    addTearDown(() => PathProviderPlatform.instance = paths);
+
+    useTestPathProvider('settings_predictive_back');
     SharedPreferences.setMockInitialValues({});
     kWindowsTwoPaneEnabled.value = true;
     addTearDown(() => kWindowsTwoPaneEnabled.value = false);
@@ -176,7 +164,7 @@ void main() {
 
     await tester.tap(find.widgetWithText(ListTile, '播放'));
     await tester.pumpAndSettle();
-    expect(find.text('屏幕与视频'), findsOneWidget);
+    expect(find.text('屏幕、视频与弹幕'), findsOneWidget);
 
     final sim = BackGestureSimulator();
     await sim.start(progress: 0.0);
@@ -184,20 +172,19 @@ void main() {
     await tester.pump();
     expect(find.text('从左侧选择分类进行配置'), findsOneWidget,
         reason: '右栏底层预览总览空态');
-    expect(find.text('屏幕与视频'), findsOneWidget,
+    expect(find.text('屏幕、视频与弹幕'), findsOneWidget,
         reason: '当前右栏内容仍在场并跟手');
     await sim.commit();
     await tester.pumpAndSettle();
     expect(find.text('从左侧选择分类进行配置'), findsOneWidget);
-    expect(find.text('屏幕与视频'), findsNothing);
+    expect(find.text('屏幕、视频与弹幕'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('开启预测性返回后界面背景开关与选图入口被禁用', (tester) async {
     DesktopLyricService.instance.cancelNativeSyncProbeForTesting();
-    final paths = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = _TestPaths();
-    addTearDown(() => PathProviderPlatform.instance = paths);
+
+    useTestPathProvider('settings_predictive_back');
     SharedPreferences.setMockInitialValues({});
     kPredictiveBackEnabled.value = true;
     addTearDown(() => kPredictiveBackEnabled.value = false);

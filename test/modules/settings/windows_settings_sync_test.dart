@@ -1,3 +1,4 @@
+import '../../test_helpers/filesystem.dart';
 import 'dart:io';
 
 // ignore: depend_on_referenced_packages
@@ -28,14 +29,6 @@ import 'package:md3music/widgets/player_top_bar_actions.dart';
 import 'package:md3music/modules/player/player_cover_shadow.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-// ignore: depend_on_referenced_packages
-import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
-
-class _TestPaths extends PathProviderPlatform {
-  @override
-  Future<String?> getExternalStoragePath() async =>
-      Directory('tmp/windows-settings-sync-cache').absolute.path;
-}
 
 Map<String, Object?> _themeSnapshot(ThemeProvider theme) => {
   'themeMode': theme.themeMode,
@@ -102,12 +95,12 @@ void main() {
     expect(theme.backgroundBlur, 9.0);
     await SettingsRepository().resetAllSettingsToDefaults();
     await theme.reloadWindowsSettings();
-    expect(theme.useBackgroundImage, isFalse);
+    expect(theme.useBackgroundImage, isTrue);
     expect(theme.backgroundBlur, 20.0);
     expect(theme.backgroundOpacity, 0.2);
     expect(theme.themeMode, ThemeMode.system);
-    expect(theme.manualSeedColor, isNull);
-    expect(theme.useAmStylePlayer, isFalse);
+    expect(theme.manualSeedColor, ThemeProvider.defaultManualSeedColor);
+    expect(theme.useAmStylePlayer, isTrue);
     final fresh = ThemeProvider();
     await fresh.windowsSettingsReady;
     expect(
@@ -122,9 +115,8 @@ void main() {
   }, skip: !Platform.isWindows);
 
   testWidgets('Windows 保活设置页的背景开关跟随实际主题状态', (tester) async {
-    final paths = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = _TestPaths();
-    addTearDown(() => PathProviderPlatform.instance = paths);
+
+    useTestPathProvider('windows_settings_sync');
     SharedPreferences.setMockInitialValues({'local_music_cached_songs': '[]'});
     FlutterSecureStorage.setMockInitialValues({});
     kWindowsTwoPaneEnabled.value = false;
@@ -189,7 +181,7 @@ void main() {
     // 普通仓库设置也要在标签页再次激活时重新读取，不能只同步主题。
     await tester.tap(find.widgetWithText(ListTile, '播放'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, '音质与输出'));
+    await tester.tap(find.widgetWithText(ListTile, '音质、VIP 与输出'));
     await tester.pumpAndSettle();
     final vip = find.widgetWithText(SwitchListTile, '自动领取VIP');
     final previousVip = tester.widget<SwitchListTile>(vip).value;
@@ -199,11 +191,11 @@ void main() {
     active.value = true;
     await tester.pumpAndSettle();
     expect(tester.widget<SwitchListTile>(vip).value, !previousVip);
-    final output = tester.widget<SwitchListTile>(
+    expect(
       find.widgetWithText(SwitchListTile, '32bit 播放支持'),
+      findsNothing,
+      reason: 'Windows 不支持 32bit 输出，死开关应隐藏而不是显示置灰',
     );
-    expect(output.onChanged, isNull, reason: 'Windows 未实现的原生选项不能假装设置成功');
-    expect(output.value, isFalse);
     await tester.tap(find.byIcon(Icons.arrow_back));
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.arrow_back));
@@ -275,7 +267,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '还原设置'));
     await tester.pumpAndSettle();
-    expect(theme.useBackgroundImage, isFalse);
+    expect(theme.useBackgroundImage, isTrue);
     expect(kWindowsTwoPaneEnabled.value, isFalse);
     expect(find.byType(SettingsTwoPaneBody), findsNothing);
     expect(device.deviceType, DeviceType.auto);
@@ -330,10 +322,9 @@ void main() {
     library.dispose();
   }, skip: !Platform.isWindows);
 
-  testWidgets('Windows 不支持的自动画中画设置显示关闭且不可修改', (tester) async {
-    final paths = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = _TestPaths();
-    addTearDown(() => PathProviderPlatform.instance = paths);
+  testWidgets('Windows 不显示自动画中画等不生效的原生开关', (tester) async {
+
+    useTestPathProvider('windows_settings_sync');
     SharedPreferences.setMockInitialValues({
       'settings_auto_pip': true,
       'local_music_cached_songs': '[]',
@@ -382,17 +373,21 @@ void main() {
     await tester.ensureVisible(play);
     await tester.tap(play);
     await tester.pumpAndSettle();
-    final screenVideo = find.widgetWithText(ListTile, '屏幕与视频');
+    final screenVideo = find.widgetWithText(ListTile, '屏幕、视频与弹幕');
     await tester.ensureVisible(screenVideo);
     await tester.tap(screenVideo);
     await tester.pumpAndSettle();
 
-    final autoPip = tester.widget<SwitchListTile>(
+    expect(
       find.widgetWithText(SwitchListTile, '播放 MV 时自动画中画'),
+      findsNothing,
     );
-    expect(autoPip.value, isFalse);
-    expect(autoPip.onChanged, isNull);
-    expect(find.text('当前 Windows 版本暂不支持画中画'), findsOneWidget);
+    expect(find.text('播放时保持屏幕常亮'), findsNothing);
+    expect(
+      find.widgetWithText(SwitchListTile, '显示 MV 弹幕'),
+      findsOneWidget,
+      reason: '同页的 MV 弹幕在 Windows 正常生效，不应被误隐藏',
+    );
     expect(
       (await SharedPreferences.getInstance()).getBool('settings_auto_pip'),
       isTrue,

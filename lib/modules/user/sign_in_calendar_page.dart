@@ -8,12 +8,13 @@ import '../../widgets/verify_captcha_dialog.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/utils/app_toast.dart';
 import '../../providers/kugou_provider.dart';
+import '../../widgets/scroll_aware_app_bar.dart';
 import 'vip_status.dart';
 
 /// 签到日历二级页面：从「我的」页面会员卡片左侧入口进入。
 ///
 /// 原来日历直接挂在「我的」页面底部，挤压了页面主体；这里独立成页，
-/// 签到 / 听歌领取 / 广告领取 三个按钮以及 20028 二次安全验证弹窗
+/// 签到 / 听歌领取 两个按钮以及 20028 二次安全验证弹窗
 /// 都随日历一起迁移到本页（这些入口只在本页出现）。
 class SignInCalendarPage extends StatefulWidget {
   const SignInCalendarPage({super.key});
@@ -30,9 +31,16 @@ class _SignInCalendarPageState extends State<SignInCalendarPage> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    // 毛玻璃顶栏（与液态玻璃互斥，共用底栏的毛玻璃开关）：透明栏体 + 模糊
+    // 背景层；日历内容顶部让出顶栏高度，滚动内容从模糊栏下穿过。
+    final bool frost = !glassAppBarFloats() && frostAppBarFloats(context);
+    final double topInset = frost ? glassTopContentInset(context) : 0;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('签到日历')),
+      extendBodyBehindAppBar: frost,
+      appBar: frost
+          ? glassAppBar(context, title: const Text('签到日历'))
+          : AppBar(title: const Text('签到日历')),
       body: Consumer<KugouProvider>(
         builder: (context, kugou, _) {
           // 监听 20028 二次安全验证请求，弹出腾讯滑块验证码
@@ -48,9 +56,9 @@ class _SignInCalendarPageState extends State<SignInCalendarPage> {
               await kugou.getVipMonthRecord();
             },
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(
+              padding: EdgeInsets.fromLTRB(
                 AppSpacing.lg,
-                AppSpacing.lg,
+                AppSpacing.lg + topInset,
                 AppSpacing.lg,
                 80,
               ),
@@ -232,33 +240,6 @@ class _SignInCalendarPageState extends State<SignInCalendarPage> {
                     : const Icon(Icons.headphones, size: 16),
                 label: Text(kugou.listenClaimRunning ? '领取中' : '听歌领取'),
               ),
-              const Gap(AppSpacing.sm),
-              FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sm,
-                    vertical: 6,
-                  ),
-                  minimumSize: const Size(0, 32),
-                  textStyle: tt.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                onPressed: kugou.adClaimRunning
-                    ? null
-                    : () => _handleAdClaim(context, kugou),
-                icon: kugou.adClaimRunning
-                    ? M3ELoadingIndicator(
-                        constraints: BoxConstraints.tightFor(
-                          width: 16,
-                          height: 16,
-                        ),
-                        color: cs.onSecondaryContainer,
-                      )
-                    : const Icon(Icons.monetization_on_outlined, size: 16),
-                label: Text(kugou.adClaimRunning ? '领取中' : '广告领取'),
-              ),
             ],
           ),
           const Gap(AppSpacing.xs),
@@ -285,14 +266,6 @@ class _SignInCalendarPageState extends State<SignInCalendarPage> {
     KugouProvider kugou,
   ) async {
     final (_, msg) = await kugou.listenSongClaim();
-    showToast(msg, long: true);
-  }
-
-  Future<void> _handleAdClaim(
-    BuildContext context,
-    KugouProvider kugou,
-  ) async {
-    final (_, msg) = await kugou.claimAdVip();
     showToast(msg, long: true);
   }
 

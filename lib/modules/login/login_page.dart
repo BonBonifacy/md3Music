@@ -1,6 +1,9 @@
 import '../../core/layout/page_layout.dart';
+import '../../core/theme/app_typography.dart';
 import '../../core/utils/app_text_context_menu.dart';
+import '../../widgets/m3e_decor.dart';
 import '../../widgets/glass/glass_sheet.dart';
+import '../../widgets/scroll_aware_app_bar.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -311,10 +314,19 @@ class _LoginPageState extends State<LoginPage>
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    // 毛玻璃顶栏（与液态玻璃互斥，共用底栏的毛玻璃开关）：透明栏体 + 模糊
+    // 背景层；登录表单让出顶栏高度，避免与栏体重叠。
+    final bool frost = !glassAppBarFloats() && frostAppBarFloats(context);
+    final double topInset = frost ? glassTopContentInset(context) : 0;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('登录酷狗音乐')),
-      body: ContentWidth(
+      extendBodyBehindAppBar: frost,
+      appBar: frost
+          ? glassAppBar(context, title: const Text('登录酷狗音乐'))
+          : AppBar(title: const Text('登录酷狗音乐')),
+      body: Padding(
+        padding: EdgeInsets.only(top: topInset),
+        child: ContentWidth(
         child: Center(
           child: SingleChildScrollView(
             child: Column(
@@ -374,6 +386,7 @@ class _LoginPageState extends State<LoginPage>
               ],
             ),
           ),
+        ),
         ),
       ),
     );
@@ -475,18 +488,34 @@ class _LoginPageState extends State<LoginPage>
   }
 
   /// 三种扫码共用的二维码外框（统一 200×200 + 描边 + 圆角）。
+  ///
+  /// P2-4：外框后面垫一层 M3E cookie 形状的装饰底（secondaryContainer 取色）；
+  /// 二维码本体仍保持 200×200 正方形与 12 圆角——抽象形状只做装饰，不裁剪
+  /// 二维码本体，避免影响识别。
   Widget _qrFrame(ColorScheme colorScheme, Widget child) {
-    return Container(
-      width: 200,
-      height: 200,
-      decoration: BoxDecoration(
-        border: Border.all(
-          color: colorScheme.outline.withValues(alpha: 0.5),
-          width: 2,
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        M3EShape(
+          kM3EDecorShape,
+          width: 228,
+          height: 228,
+          color: colorScheme.secondaryContainer,
         ),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: ClipRRect(borderRadius: BorderRadius.circular(12), child: child),
+        Container(
+          width: 200,
+          height: 200,
+          decoration: BoxDecoration(
+            color: colorScheme.surface,
+            border: Border.all(
+              color: colorScheme.outline.withValues(alpha: 0.5),
+              width: 2,
+            ),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: ClipRRect(borderRadius: BorderRadius.circular(12), child: child),
+        ),
+      ],
     );
   }
 
@@ -546,6 +575,10 @@ class _LoginPageState extends State<LoginPage>
                   )
                 : const Icon(Icons.login),
             label: const Text('登录'),
+            // 编辑式落点（P2-2）：登录页主操作文案 labelLarge 叠 wght 700。
+            style: FilledButton.styleFrom(
+              textStyle: M3ETypeLanding.primaryAction(textTheme.labelLarge),
+            ),
           ),
         ],
       ),

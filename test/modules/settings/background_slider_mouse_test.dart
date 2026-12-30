@@ -1,6 +1,6 @@
+import '../../test_helpers/filesystem.dart';
 import 'package:flutter/gestures.dart';
 import 'package:m3e_core/m3e_core.dart';
-import 'dart:io';
 import 'package:md3music/core/services/desktop_lyric_service.dart';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -12,15 +12,6 @@ import 'package:md3music/providers/theme_provider.dart';
 import 'package:md3music/providers/tab_config_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-// path_provider 的平台测试接口，用于隔离设置页初始化时的原生缓存目录查询。
-// ignore: depend_on_referenced_packages
-import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
-
-class _TestPaths extends PathProviderPlatform {
-  @override
-  Future<String?> getExternalStoragePath() async =>
-      Directory('tmp/settings-transition-cache').absolute.path;
-}
 
 void main() {
   // 全局服务在假时钟外初始化，避免其 Windows 周期探针遗留测试计时器。
@@ -28,9 +19,8 @@ void main() {
     DesktopLyricService.instance;
   });
   testWidgets('Windows 背景模糊鼠标长按拖动并持久化', (tester) async {
-    final paths = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = _TestPaths();
-    addTearDown(() => PathProviderPlatform.instance = paths);
+
+    useTestPathProvider('background_slider_mouse');
     SharedPreferences.setMockInitialValues({});
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1600, 1000);
@@ -52,6 +42,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, '界面背景'));
     await tester.pumpAndSettle();
+    // 模糊 / 透明度 / 文字阴影三条滑轨左右起止一致（文字阴影曾因左侧
+    // 50px 空白比上方两条短 38px）。
+    final sliders = find.byType(M3ESlider);
+    expect(sliders, findsNWidgets(3));
+    final blurWidth = tester.getSize(sliders.at(0)).width;
+    expect(tester.getSize(sliders.at(1)).width, closeTo(blurWidth, 0.01));
+    expect(
+      tester.getSize(sliders.at(2)).width,
+      closeTo(blurWidth, 0.01),
+      reason: '文字阴影滑轨应与上方的模糊、透明度滑轨等长',
+    );
     final slider = find.byType(M3ESlider).first;
     final rect = tester.getRect(slider);
     final gesture = await tester.startGesture(

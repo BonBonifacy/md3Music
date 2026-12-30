@@ -1,3 +1,4 @@
+import 'package:m3e_core/m3e_core.dart' show M3ECircularProgressIndicator, M3ELinearWavyProgressIndicator;
 import 'package:material_ui/material_ui.dart';
 import 'dart:async';
 import '../../core/utils/app_toast.dart';
@@ -21,7 +22,7 @@ class DownloadPage extends StatelessWidget {
             return Center(child: Text('读取下载队列失败：${state.error}'));
           }
           if (state.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
+            return const Center(child: M3ECircularProgressIndicator());
           }
           final tasks = queue.tasks;
           if (tasks.isEmpty) {
@@ -110,7 +111,7 @@ class DownloadPage extends StatelessWidget {
                                 }}',
                               ),
                             if (task.running)
-                              LinearProgressIndicator(
+                              M3ELinearWavyProgressIndicator(
                                 value:
                                     task.status == DownloadStatus.downloading &&
                                         task.total > 0

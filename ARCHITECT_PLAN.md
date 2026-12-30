@@ -92,6 +92,10 @@ AC-20 保留设置页预测返回、下载入口和歌曲署名及下载元数�
 
 Ready。以 a57f1804 的第二父提交 184fba8d 为公开快照基线，合入 265be2f0。AC-23 保留下载入口与 Android 停止回执保护，接入上游频谱缓冲复用、AutoMix 和歌词更新。AC-24 核对双亲、远端和同 SHA 的 push 构建。
 
+### 2026-12-30 续同步
+
+Ready。AC-25 以 265be2f0 为内容基线合入 d2ead1c4，保留歌单全部下载、管理、TV 和普通模式下载所选，保持歌词按钮常显。AC-26 远端 fork 以 69cf3a79 和本轮上游为双亲并触发 Impeller。沿用上轮 SDK 和缓存，不改本地 rust-local-force。
+
 ## ⚙️ Pre-requisites & Hidden Dependencies
 
 沿用 V03 的 Rust、NDK 和 Flutter 环境。三份上游库冲突，i686 也需一同重建，防止旧库缺少新路由。仅在编译及导出检查通过后替换库。上游附带的空白问题与本地调整分开检查。
@@ -122,6 +126,10 @@ Ready。以 a57f1804 的第二父提交 184fba8d 为公开快照基线，合入 
 ### 2026-12-21 续同步
 
 停止期间可能重新启动。停止轮询后同步释放本次 Dart 输出缓冲，收到停止回执后仅释放旧 Rust 状态。远端分叉时停止推送并重新核对。
+
+### 本轮边界
+
+预演树 100387fe 有十处文件冲突。上游已删除歌词按钮淡出参数，改用其常显实现。歌单多选已分为两种工具栏，需共用下载操作。公开树缺少 test_suites.dart 和 check_test_hygiene.dart，保留公开树可执行的回归路径。推送前检查分支未分叉。
 
 ## 🗺️ Step-by-Step Execution Roadmap
 
@@ -232,14 +240,37 @@ Ready。以 a57f1804 的第二父提交 184fba8d 为公开快照基线，合入 
 ### 2026-12-21 续同步
 
 - [x] S25 在 spectrum_service.dart 与 apple_lyrics_view_aux_scope_test.dart 解决冲突并回归，满足 AC-23。
-- [ ] S26 将双亲合并推送至 origin/rust-local-force-fork，满足 AC-24。
+- [x] S26 将双亲合并推送至 origin/rust-local-force-fork，满足 AC-24。
 
 | 步骤 | 依赖 | 文件或符号 | 实施要点与契约 | 完成条件 | 验证编号 |
 | --- | --- | --- | --- | --- | --- |
 | S25 | 预演树 c9117329 | _stopCaptureAndReleaseFfi | 分离缓冲与原生状态的生命周期 | 回归通过 | V24 |
 | S26 | S25 | rust-local-force-fork | 快进推送 | 分支与构建一致 | V25 |
 
+### 12 月 30 日合并与发布
+
+- [x] S27 在预演树解决冲突并验证下载与上游变更，满足 AC-25。
+- [ ] S28 快进推送合并并核对构建，满足 AC-26。
+
+| 步骤 | 依赖 | 文件或符号 | 实施要点与契约 | 完成条件 | 验证编号 |
+| --- | --- | --- | --- | --- | --- |
+| S27 | 预演完成 | playlist_page.dart、bottom_bar_morph_overlay.dart、stability-checks.yml 和测试 | 复用 M3EFloatingToolbarAction | 分析与回归通过 | V26 |
+| S28 | S27 | origin/rust-local-force-fork | 普通推送，分叉则停 | SHA 与工作流一致 | V27 |
+
 ## 🧪 Verification & Testing Strategy
+
+### 12 月 30 日验证
+
+| 验证编号 | 对应步骤与验收项 | 场景或风险 | 工作目录与命令或操作 | 预期结果 | 状态与证据 |
+| --- | --- | --- | --- | --- | --- |
+| V26 | S27 / AC-25 | 接口、交互 | 根目录 PowerShell 按 V24 执行离线锁校验、分析、变更测试和下载回归 | 无错误和失败 | 通过。离线依赖锁校验通过，分析 0 错误、42 警告（含已有 assets/icons/ 缺失）。首批 1001 通过、5 失败，修复后相关复测 102 通过。第二批 956 通过、2 跳过。另见下方变体与 JVM 记录 |
+| V27 | S28 / AC-26 | 远端 | 根目录 git log -1、git ls-remote origin 和 Actions | 双亲和运行匹配 | 推送前复核两端仍为 69cf3a79 和 d2ead1c4。推送后以该双亲合并 SHA 查询 GitHub Actions push 运行 |
+
+### 12 月 30 日实施记录
+
+- 公开树缺少内部测试脚本。默认分片排除 test/variants，因 depth_cover_host_layout_test 在默认模式主动抛错，改用 flutter test --no-pub --dart-define=MD3_FULL=true test/variants/full，12 通过、3 跳过。对含 skip: !kTvBuild 的 9 个文件使用 --dart-define=MD3_TV=true，26 通过、4 跳过。工作流 YAML 和变更的 Android XML 解析通过。
+- 删除已由 setUp 替代的歌词预热调用，胶囊测试显式选纯色背景，下载页改用 M3E 进度组件。ControlledAudioService 补充 setEdgeSilenceSkipEnabled 后重跑调用方和移动路径的默认测试，336 通过、8 跳过。各批含重复用例，日志在本地 .tooling/sync30-*.log。
+- JDK 21 和 JUnit 4.13.2 独立运行 just_audio 的 DefaultAudioSinkSourceTest、OffloadStallTrackerTest、SessionMetadataGenerationTest 共 12 项通过。Kotlin 2.0.21 编译 CoverBitmapSizing.kt 与从 Android 文件原样抽取的 coverWidgetBoxDp、uacEntityWIndex，另 6 项通过。未在本机完整构建 APK 或实机操作歌单。预演树外 git diff --check 通过，保留上游字体许可原文的行尾空格。
 
 ### 184fba8d 验证矩阵
 
@@ -339,7 +370,7 @@ flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings test/widgets/full_
 | 验证编号 | 对应步骤与验收项 | 场景或风险 | 工作目录与命令或操作 | 预期结果 | 状态与证据 |
 | --- | --- | --- | --- | --- | --- |
 | V24 | S25 / AC-23 | 频谱、下载和上游变更 | 根目录 PowerShell 按 V21 分析并运行变更测试和 fork 回归 | 无错误及失败 | Flutter 3.47.9 离线锁检查通过，分析 0 错误、43 警告。62 个文件 744 项通过，AutoMixEqProcessorTest 另有 3 项 JVM 测试通过 |
-| V25 | S26 / AC-24 | 远端同步 | 根目录 git log -1、git ls-remote origin 和 Actions | 双亲正确、同 SHA 触发 | 未执行 |
+| V25 | S26 / AC-24 | 远端同步 | 根目录 git log -1、git ls-remote origin 和 Actions | 双亲正确、同 SHA 触发 | 通过。69cf3a79 双亲为 a57f1804、265be2f0，远端一致，Android Impeller Build 成功 |
 
 首轮 730 项通过、14 项失败。按 DiscoverGridMetrics.gridHorizontalPadding 将网格期望改为左右各 32，保留整行容器左右各 16。平台模拟在 Widget 测试返回前恢复，横屏布局测试通过偏好关闭听歌记录，避免退出时触发数据库计时器。复测见 V24。
 

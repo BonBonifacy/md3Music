@@ -23,6 +23,8 @@ Widget layout({
       ),
     );
 
+// 网格左右页边距各 16（见 DiscoverGridMetrics.gridHorizontalPadding），
+// 4 列间距 12×3=36；格宽 = (宽 - 16*2 - 12*3) / 4。
 double _cellFor(double width) => (width - 32 - 36) / 4;
 
 void main() {

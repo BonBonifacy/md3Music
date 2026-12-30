@@ -1,3 +1,5 @@
+import '../../test_helpers/filesystem.dart';
+import 'settings_search_field_cases.dart';
 // 设置页顶部搜索框的液态玻璃适配回归。
 //
 // **背景**：2026-12-01 用户要求「设置页的搜索框也适配液态玻璃」。搜索框是设置
@@ -10,38 +12,29 @@
 // 2. 玻璃关：无任何 `LiquidGlass`、填充回落 `surfaceContainerHighest`；
 // 3. 运行时翻转开关：两态即时互换（缺 `ListenableBuilder` / 未读开关时必失败）。
 //
-// 宿主与既有 `settings_desktop_search_field_test.dart` 同构（桌面布局关闭，
+// 宿主与已并入本套件的桌面搜索框显隐用例同构（桌面布局关闭，
 // 宽度 900 —— 桌面布局/TV 下设置页本就不渲染搜索框）。
 
 import 'dart:async';
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-// path_provider 的平台测试接口，用于隔离设置页初始化时的原生缓存目录查询。
-// ignore: depend_on_referenced_packages
-import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 import 'package:md3music/core/glass/glass_layer.dart';
 import 'package:md3music/core/glass/glass_localizations.dart';
 import 'package:md3music/core/glass/glass_mode.dart';
 import 'package:md3music/core/glass/glass_style.dart';
 import 'package:md3music/core/services/desktop_lyric_service.dart';
+import 'package:md3music/core/theme/app_dimens.dart';
 import 'package:md3music/modules/settings/settings_page.dart';
+import 'package:md3music/modules/settings/settings_search_index.g.dart';
 import 'package:md3music/providers/car_mode_provider.dart';
 import 'package:md3music/providers/device_provider.dart';
 import 'package:md3music/providers/tab_config_provider.dart';
 import 'package:md3music/providers/theme_provider.dart';
 import 'package:md3music/widgets/glass/glass_controls.dart';
-
-class _TestPaths extends PathProviderPlatform {
-  @override
-  Future<String?> getExternalStoragePath() async =>
-      Directory('tmp/settings-glass-search-test').absolute.path;
-}
 
 /// 在 FakeAsync 时区**外**预热桌面歌词单例。
 ///
@@ -76,9 +69,8 @@ void main() {
     // 的 FakeAsync 区（否则收尾报 Pending timers）。
     _prewarmDesktopLyricServiceOutsideFakeAsync();
 
-    final paths = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = _TestPaths();
-    addTearDown(() => PathProviderPlatform.instance = paths);
+
+    useTestPathProvider('settings_search_field_glass');
 
     kLiquidGlassEnabled.value = glass;
     tester.view.devicePixelRatio = 1;
@@ -310,4 +302,31 @@ void main() {
     expect(searchEntryButton(), findsOneWidget,
         reason: '按钮本身始终存在，只是形态切换');
   });
+
+  testWidgets('「最近查看」词条为纯色底、无描边的圆角标签', (tester) async {
+    // 取索引里真实存在的一条，页面加载时会过滤掉已失效的 label。
+    final entry = kSettingsSearchIndex.first;
+    SharedPreferences.setMockInitialValues({
+      'flutter.settings_desktop_mode_enabled': false,
+      'recent_settings_entries': [
+        '${entry.label}\u001f${entry.category}\u001f${entry.subpage}',
+      ],
+    });
+    await pumpSettings(tester, glass: false);
+
+    final chip = tester.widget<ActionChip>(
+      find.widgetWithText(ActionChip, entry.label),
+    );
+    final scheme =
+        Theme.of(tester.element(find.byType(ActionChip))).colorScheme;
+    // 全局 chipTheme 带描边：词条必须在自身显式写死无描边与纯色底。
+    expect(chip.side, BorderSide.none);
+    expect(chip.backgroundColor, scheme.surfaceContainerHigh);
+    expect(
+      chip.shape,
+      RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.sm)),
+    );
+  });
+
+  group('桌面布局搜索框显隐', registerSettingsSearchFieldVisibilityTests);
 }

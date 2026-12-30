@@ -32,6 +32,16 @@ class CustomFontLoader {
   static const String customFontFamily = 'UserCustomFont';
   static int _loadCounter = 0;
 
+  /// 各功能自定义字体的落盘文件名。
+  ///
+  /// 必须彼此不同，且去掉扩展名后的前缀互不为前缀：Windows 端按前缀清理
+  /// 旧字体，共用前缀会误删另一功能正在使用的字体；Android 端共用文件名
+  /// 则会在选择新字体时互相覆盖，导致重启后有一方字体丢失。
+  static const String appUiFontFileName = 'app_ui_font.ttf';
+  static const String lyricFontFileName = 'lyric_font.ttf';
+  static const String md3LyricFontFileName = 'md3_lyric_font.ttf';
+  static const String lyricsShareFontFileName = 'lyrics_share_font.ttf';
+
   static const String _channel = 'com.md3music.md3music/font_picker';
 
   /// 从持久化的字符串名还原 [FontSource]，无效时回退到 [FontSource.system]
@@ -59,7 +69,7 @@ class CustomFontLoader {
     if (fontPath == null || fontPath.isEmpty) return null;
     final file = File(fontPath);
     if (!file.existsSync()) {
-      print('[CustomFontLoader] 字体文件不存在: $fontPath');
+      debugPrint('[CustomFontLoader] 字体文件不存在: $fontPath');
       return null;
     }
     try {
@@ -72,17 +82,20 @@ class CustomFontLoader {
       await loader.load();
       return familyName;
     } catch (e) {
-      print('[CustomFontLoader] 字体加载失败: $e');
+      debugPrint('[CustomFontLoader] 字体加载失败: $e');
       return null;
     }
   }
 
-  /// 打开 Android 原生文件选择器，让用户选择 TTF/OTF 字体文件。
+  /// 打开文件选择器，让用户选择 TTF/OTF 字体文件。
   ///
-  /// 原生端会通过 SAF 拿到 content URI，将文件流拷贝到
-  /// `filesDir/fonts/user_custom.ttf`，返回该文件绝对路径。
-  /// 用户取消返回 null。
-  static Future<String?> pickFontFile() async {
+  /// [fileName] 是 Android 端在 filesDir/fonts 下保存的文件名（Windows 端
+  /// 取其去掉扩展名后的前缀），用于把「歌词分享卡片字体」和全局自定义字体
+  /// 分开存放，避免互相覆盖。原生端会通过 SAF 拿到 content URI，将文件流
+  /// 拷贝到 filesDir/fonts 后返回绝对路径；用户取消返回 null。
+  static Future<String?> pickFontFile({
+    String fileName = appUiFontFileName,
+  }) async {
     try {
       if (Platform.isWindows) {
         final selected = await openFile(acceptedTypeGroups: const [
@@ -94,40 +107,52 @@ class CustomFontLoader {
             Directory('${support.path}${Platform.pathSeparator}fonts');
         await directory.create(recursive: true);
         final extension = selected.name.split('.').last.toLowerCase();
+        final prefix = fileName.replaceFirst(
+          RegExp(r'\.(ttf|otf)$', caseSensitive: false),
+          '',
+        );
         // 每次换字体都写**唯一文件名**（时间戳），并清掉上一份：
         // 固定名 `user_custom.ttf` 有两个问题——
         //   1) File.copy 到已存在的路径在部分平台直接抛 FileSystemException；
         //   2) 路径不变时 ThemeProvider 无法感知"内容已变"，新字体加载不上。
         final path = '${directory.path}${Platform.pathSeparator}'
-            'user_custom_${DateTime.now().microsecondsSinceEpoch}.$extension';
+            '${prefix}_${DateTime.now().microsecondsSinceEpoch}.$extension';
         await File(selected.path).copy(path);
-        await _removeOtherFontFiles(directory, keepPath: path);
+        await _removeOtherFontFiles(directory, keepPath: path, prefix: prefix);
         return path;
       }
       final channel = MethodChannel(_channel);
-      return await channel.invokeMethod<String>('pickFontFile');
+      return await channel.invokeMethod<String>('pickFontFile', {
+        'fileName': fileName,
+      });
     } catch (error) {
       debugPrint('[CustomFontLoader] 选择字体文件失败: $error');
       return null;
     }
   }
 
-  /// 删除字体目录下除 [keepPath] 外的旧字体文件。
+  /// 删除字体目录下除 [keepPath] 外、同前缀的旧字体文件。
   ///
-  /// 避免目录里堆积用户选过的每个字体（几十 MB 很正常）。
+  /// 避免目录里堆积用户选过的每个字体（几十 MB 很正常），也避免清理
+  /// 全局自定义字体时误删歌词分享卡片的字体文件。
   /// 删除失败静默忽略 —— 残留旧文件不影响功能，只是占空间。
   static Future<void> _removeOtherFontFiles(
     Directory directory, {
     required String keepPath,
+    String prefix = 'app_ui_font',
   }) async {
-    final keepName = keepPath.split(Platform.pathSeparator).last;
+    final keepName =
+        keepPath.split(Platform.pathSeparator).last.toLowerCase();
+    final lowerPrefix = prefix.toLowerCase();
     try {
       await for (final entity in directory.list()) {
         if (entity is! File) continue;
-        if (entity.path.split(Platform.pathSeparator).last == keepName) {
-          continue;
-        }
-        if (!entity.path.toLowerCase().contains('user_custom')) continue;
+        final name =
+            entity.path.split(Platform.pathSeparator).last.toLowerCase();
+        if (name == keepName) continue;
+        // 只按文件名前缀匹配，避免路径中恰好包含前缀或 A 前缀吞掉 B 前缀
+        // （如 lyric_font 与 md3_lyric_font）时误删其它功能的字体。
+        if (!name.startsWith(lowerPrefix)) continue;
         try {
           await entity.delete();
         } catch (_) {

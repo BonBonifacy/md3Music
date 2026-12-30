@@ -64,6 +64,12 @@ bool get isWindowsDesktop {
 /// `kTvBuild` 是 const，TV 包内本表达式可被树摇折叠。
 bool get supportsUsbExclusive => isAndroidPlatform && !kTvBuild;
 
+/// 歌词分享卡片的「实况照片」（Android Motion Photo 1.0）导出。
+///
+/// 依赖 `LivePhotoPlugin`（MediaCodec / MediaMuxer）与相册 MediaStore 写入，
+/// 只有 Android 手机有；TV 构建不注册该插件，同样视为不支持。
+bool get supportsLivePhotoShare => isAndroidPlatform && !kTvBuild;
+
 /// 听歌识曲：Android 走 `record` 的 unprocessed 采集，
 /// Windows 走 `record_windows`（MediaFoundation）+ 本地 Rust PCM 前处理；
 /// 两者共用同一套指纹链路（`/audio/match`），故桌面端只放行 Windows。
@@ -102,6 +108,19 @@ bool get supportsSystemAudioEffects => isAndroidPlatform || isWindowsDesktop;
 /// 依赖 Media3 audio offload + API29（`Build.VERSION.SDK_INT >= 29`）协商，
 /// 仅 Android：桌面端 / Web 没有 `AudioTrack` offload 通路，必须隐藏入口。
 bool get supportsAudioOffload => isAndroidPlatform;
+
+/// 播放过渡（交叉淡化、淡出时长、自动混音与无缝衔接预排/跳静音）。
+///
+/// 交叉淡化双播放器叠化依赖 Media3 共享 audioSessionId；无缝衔接预排与首尾
+/// 静音裁剪也仅实现于 Android。非 Android 平台开启后均不执行对应播放逻辑，
+/// 设置入口与搜索直达应整体隐藏，避免露出死开关（及互斥关掉有效设置的副作用）。
+bool get supportsPlaybackTransition => isAndroidPlatform;
+
+/// 应用内音频焦点策略（忽略焦点共存、失焦后保持/暂停恢复/降音量恢复）。
+///
+/// 下发端 just_audio `setFocusConfig` 与事件源 `audioFocusChangeStream`
+/// 均仅实现于 Android（基于 Media3 AudioFocusManager）；桌面端开启后不生效。
+bool get supportsAudioFocus => isAndroidPlatform;
 
 /// 蝰蛇母带。Android 是插在 DefaultAudioSink 的 AudioProcessorChain 上的
 /// 10 段 EQ + 限幅；Windows 因无包身份无法进程内激活自定义 APO（见

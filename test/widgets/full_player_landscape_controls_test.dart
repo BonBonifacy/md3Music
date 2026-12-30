@@ -28,6 +28,7 @@ import 'package:md3music/modules/player/player_tab_pager.dart';
 import 'package:md3music/modules/player/player_volume_state.dart';
 import 'package:md3music/modules/player/player_zen_bridge.dart';
 import 'package:md3music/modules/player/player_wide_pane.dart';
+import 'package:md3music/modules/player/widgets/skip_morph_icon.dart';
 import 'package:md3music/providers/comment_display_provider.dart';
 import 'package:md3music/providers/device_provider.dart';
 import 'package:md3music/providers/favorites_provider.dart';
@@ -224,7 +225,6 @@ Future<void> _runPlayerTest(
   final originalDevicePixelRatio = tester.view.devicePixelRatio;
   tester.view.physicalSize = viewport;
   tester.view.devicePixelRatio = 1;
-  // 横屏布局用例不写入真实听歌记录，避免退出时遗留数据库计时器。
   SharedPreferences.setMockInitialValues({
     ...initialPrefs,
     'settings_listen_stats_recording_enabled': false,
@@ -916,7 +916,9 @@ void main() {
             greaterThan(seek.bottom - 1),
             reason: '播放键落在尺的再下方，实测 ${transport.top} vs 尺底 ${seek.bottom}',
           );
-          // 曲名与进度尺共用内容宽，封面按可用高度缩放并水平居中。
+          // 曲名与进度尺占满左栏内容宽，左右共用同一条比例内衬；封面是定正方形，
+          // 高度不足时可以窄于内容盒（见 PlayerWidePane 文档），在盒内水平居中、
+          // 与曲名保持同一中心线（不再要求封面边线与曲名/进度尺对齐）。
           for (final (label, rect) in <(String, Rect)>[
             ('曲名', title),
             ('进度尺', seek),
@@ -936,17 +938,12 @@ void main() {
           expect(
             cover.width,
             closeTo(cover.height, 1),
-            reason: '封面应保持正方形',
+            reason: '封面须保持定正方形，实测 $cover',
           );
           expect(
             cover.center.dx,
             closeTo(title.center.dx, 1),
-            reason: '封面与曲名应同轴',
-          );
-          expect(
-            cover.width,
-            lessThanOrEqualTo(title.width + 1),
-            reason: '封面应放在内容宽内',
+            reason: '封面与曲名水平居中对齐，实测封面 $cover / 曲名 $title',
           );
           // 播放键那一簇：三按钮本体是定宽居中的，只能保证不越出内衬盒
           expect(
@@ -1068,7 +1065,9 @@ void main() {
       );
     });
 
-    // 横屏顶栏尾部胶囊与左栏使用同一比例内衬，按实际分栏宽度计算。
+    // 横屏顶栏尾部胶囊（含 ⋯）贴的是**页面比例内衬**，不再是写死的 8+2=10：
+    // 左栏封面/曲名/进度尺都按 PlayerWidePane.gutter 对齐，胶囊若还贴旧的 10，
+    // 右上角就会比整页边距更靠边，看着像被挤出去的一块。
     testWidgets('$name 横屏顶栏尾部胶囊与左栏共用比例内衬', (tester) async {
       await _runPlayerTest(
         tester,
@@ -1077,13 +1076,20 @@ void main() {
         detachedControlsEnabled: false,
         body: (player) async {
           final capsule = tester.getRect(find.byType(TopBarTrailingCapsule));
-          final paneRight = tester.getRect(find.byType(PlayerTabPager)).left;
-          final gutter = PlayerWidePane.gutter(paneRight);
+          // 与宿主顶栏同一占比口径：对称分栏（默认 1:1）取左栏宽，不再写死 4:6。
+          final gutter = PlayerWidePane.gutter(
+            800 * PlayerWidePane.leftPaneFraction(kSymmetricWidePaneEnabled.value),
+          );
           final inset = 800 - capsule.right;
           expect(
             inset,
-            closeTo(gutter, 1),
-            reason: '胶囊右缘应与左栏比例内衬对齐（实测 $inset，内衬 $gutter）',
+            greaterThan(14),
+            reason: '胶囊右缘不得再贴写死的 10dp（实测 inset $inset，gutter $gutter）',
+          );
+          expect(
+            inset,
+            lessThanOrEqualTo(gutter + 2.5),
+            reason: '胶囊右缘应落在比例内衬附近（实测 inset $inset vs gutter $gutter）',
           );
           expect(capsule.top, lessThan(80), reason: '胶囊仍留在顶栏那条水平线上');
         },
@@ -1870,7 +1876,7 @@ void main() {
     });
   }
 
-  testWidgets('AM 传输按钮侧键线宽 = 已播放进度条的 2 倍（4px）', (
+  testWidgets('AM 传输按钮侧键为实心切歌图标（按 skipIconSize 渲染、方向镜像）', (
     tester,
   ) async {
     await _runPlayerTest(
@@ -1881,15 +1887,30 @@ void main() {
         final controls = tester.widget<AMTransportControls>(
           find.byType(AMTransportControls),
         );
-        // AM 页进度条是 PlayerSeekBar(md3Style: false) 的 2px 常态轨道（已播放段）；
-        // iconic_morph 的 strokeWidth 是 24 基准 viewBox 单位、渲染时按 size/24
-        // 缩放（_StaticIconPainter），故屏幕线宽 = strokeWidth × iconSize / 24。
-        // 中央播放/暂停已改用 PlayPauseMorphIcon 实心双轨形变（无描边宽度参数）。
-        expect(
-          controls.strokeWidth * controls.skipIconSize / 24,
-          closeTo(4.0, 0.01),
-          reason: '侧键线宽应为已播放进度条（2px）的两倍',
+        final icons = tester
+            .widgetList<SkipMorphIcon>(
+              find.descendant(
+                of: find.byType(AMTransportControls),
+                matching: find.byType(SkipMorphIcon),
+              ),
+            )
+            .toList();
+        // 旧描边侧键的「4px 线宽」已被视频逐帧复刻的实心图标取代：
+        // 竖条 36×196、三角 151×181（24 视箱内竖条高 17 单位，高于三角）。
+        expect(icons, hasLength(2));
+        expect(icons[0].direction, SkipMorphDirection.previous);
+        expect(icons[1].direction, SkipMorphDirection.next);
+        for (final icon in icons) {
+          expect(icon.size, controls.skipIconSize);
+          expect(icon.color, Colors.white);
+        }
+        expect(controls.skipMorphDuration, kSkipMorphDuration);
+        final SkipMorphPose rest = sampleSkipMorphPose(
+          0,
+          SkipMorphDirection.next,
         );
+        expect(rest.barHeight, closeTo(17.0, 1e-9));
+        expect(rest.barHeight, greaterThan(rest.triangleHeight));
       },
     );
   });

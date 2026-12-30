@@ -113,7 +113,7 @@ MP3/FLAC 默认写入歌名、歌手、专辑、真实曲序/碟号、发行日�
 - **嵌入式 Rust 服务器** — App 启动时通过 `libkugou_server.so`（JNI/MethodChannel）启动本地 tiny\_http 服务器（`127.0.0.1`），所有酷狗 API 请求在本地处理
 - **高性能低资源** — Rust 实现取代旧 Node.js 方案，内存占用更低，启动更快
 - **无需外部服务器** — 用户无需自行搭建 API 服务器
-- **多架构支持** — 当前本地打包覆盖 armeabi-v7a、arm64-v8a 与 x86\_64；TV 正式包提供 arm64-v8a / armeabi-v7a，x86 仅保留历史原生库，不在常规发布范围内
+- **多架构支持** — 当前本地打包覆盖 armeabi-v7a、arm64-v8a 与 x86\_64；正式发布提供标准版 arm64-v8a（Impeller）与 armeabi-v7a（Skia）、TV 版 armeabi-v7a（32 位 Skia），x86 仅保留历史原生库，不在常规发布范围内
 - **本地投屏支持** — 内置局域网 HTTP 服务器（支持 Range 请求），本地音乐也能投屏到 DLNA 设备
 
 ***
@@ -122,11 +122,11 @@ MP3/FLAC 默认写入歌名、歌手、专辑、真实曲序/碟号、发行日�
 
 项目配置了 GitHub Actions，推送 `v*` 标签会自动构建并创建 GitHub Release。当前正式发布包含 **4 个 APK、1 个 Windows 便携版 ZIP**，另附仅供开发者还原崩溃堆栈的 symbols 符号包：
 
-- `MD3Music-<版本>-standard-arm64-v8a.apk`：Android 标准版（64 位）
-- `MD3Music-<版本>-apple-music-arm64-v8a.apk`：Vivo 原子随身听兼容版（64 位）
-- `MD3Music-<版本>-tv-arm64-v8a.apk`：Android TV（64 位）
-- `MD3Music-<版本>-tv-armeabi-v7a.apk`：Android TV（32 位）
-- `md3music-windows-<版本>.zip`：Windows 便携版
+- `MD3Music-<版本>-standard-arm64-v8a.apk`：标准版 · Impeller（推荐）
+- `MD3Music-<版本>-armeabi-v7a.apk`：标准版 · Skia（老设备）
+- `MD3Music-<版本>-apple-music-arm64-v8a.apk`：随身听兼容版 · Vivo 原子随身听 · Impeller（包名 `com.apple.android.music`，不含 3D 封面）
+- `MD3Music-<版本>-tv-armeabi-v7a.apk`：TV 版 · Android TV 32 位 · Skia（适用于老旧电视盒子）
+- `md3music-windows-<版本>.zip`：Windows 便携版 · 解压后运行 `md3music.exe`，自带 VC++ 运行库
 - `MD3Music-<版本>-symbols.zip`：对应 APK 的 Flutter 混淆符号表，普通用户无需下载
 
 截至本次更新，[最新 Release](https://github.com/zzyoxml/md3Music/releases/latest) 为 **v6.4.1**，可下载上述安装包；后续版本以 Release 页面为准。各版本详细变更见 [CHANGELOG.md](CHANGELOG.md)。
@@ -233,11 +233,11 @@ flutter run
 powershell -ExecutionPolicy Bypass -File .\scripts\tasks\android.ps1
 ```
 
-该脚本默认构建标准版（内部 flavor `lite`，arm64-v8a、armeabi-v7a、x86_64）及随身听兼容版（arm64-v8a），共 4 个本地 APK，输出到 `build\app\outputs\flutter-apk\`；默认不构建 3D 封面和端侧分离版本。
+该脚本默认构建标准版（arm64-v8a、armeabi-v7a、x86_64）及随身听兼容版（arm64-v8a），共 4 个本地 APK，输出到 `build\app\outputs\flutter-apk\`；默认不构建 3D 封面和端侧分离版本。
 
-正式发布 CI 固定提供 4 个 Android APK（标准版、随身听兼容版、TV 版 64/32 位）和 1 个 Windows ZIP，共 5 个下载文件，文件名保持本页「下载」列表中的格式。请前往 [GitHub Releases](https://github.com/zzyoxml/md3Music/releases/latest) 获取正式发布版本。
+正式发布 CI 固定提供 4 个 Android APK（标准版 64 位 Impeller、标准版 32 位 Skia、随身听兼容版 64 位、TV 版 32 位 Skia）和 1 个 Windows ZIP，共 5 个下载文件，文件名保持本页「下载」列表中的格式。请前往 [GitHub Releases](https://github.com/zzyoxml/md3Music/releases/latest) 获取正式发布版本。
 
-> 标准版使用内部 flavor `lite`，发布文件名仍为 `MD3Music-<版本>-standard-arm64-v8a.apk`。全功能 flavor `full` 仅保留手动构建能力，不进入 CI 默认构建和正式发布产物。
+> 标准版发布文件名分别为 `MD3Music-<版本>-standard-arm64-v8a.apk` 与 `MD3Music-<版本>-armeabi-v7a.apk`。全功能版仅保留手动构建能力，不进入 CI 默认构建和正式发布产物。
 
 > 公开仓库仅包含 `scripts/tasks/android.ps1`、`scripts/tasks/windows.ps1`、`scripts/tools/mcp_stdio_bridge.py` 三个脚本文件；构建 Windows 便携版请使用 `scripts/tasks/windows.ps1`，而不是上游仓库的 `scripts/md3.ps1`。
 
@@ -437,8 +437,6 @@ A: Rust 的 TLS 依赖（`ring` crate）需要交叉编译为 Android 平台的 
 
 A: 该开关仅在魅族 Flyme 机型上出现（由设备能力探测决定），其他品牌不显示。
 
-<a id="sponsor"></a>
-
 ## 🤝 致谢
 
 - [EchoMusic](https://github.com/hoowhoami/EchoMusic) — UI 设计和架构参考
@@ -467,6 +465,10 @@ A: 该开关仅在魅族 Flyme 机型上出现（由设备能力探测决定）�
 - [FlamingoSank](https://github.com/Yos-X/FlamingoSank) — 系统播控中心（输出切换器）ROM 自适应唤起参考（小米妙播 / 三星 MediaActivity / AOSP 分档，GPL-3.0）
 - [media-kit](https://github.com/Moriafly/media-kit) — 小米妙播可用性探测参考
 - [BoomingMusic](https://github.com/mardous/BoomingMusic) / [ArchiveTune](https://github.com/rukamori/ArchiveTune) — 播控面板启动失败回退与 Android 11+ 包可见性处理参考
+- [Mornye](https://github.com/mornyeapp/Mornye) — 年度回顾与歌词分享卡片的设计与交互参考（LGPL-3.0 / GPL-3.0）
+- [lyric-card-generator](https://github.com/spacedge/lyric-card-generator) — 歌词分享卡片的模板、封面动态取色与中文断行排版参考（AGPL-3.0）
+- [MotionPhotoStudio](https://github.com/yingxingyswx-design/MotionPhotoStudio) — 歌词分享卡片实况照片（Android Motion Photo 1.0 单文件）的 XMP 字段与封装格式参考（MIT）
+- [flutter\_quick\_video\_encoder](https://github.com/chipweinberger/flutter_quick_video_encoder) — 实况照片逐帧视频编码的 MediaCodec 流程与 RGBA→YUV420 转换口径参考（Unlicense）
 ***
 
 ## 👥 贡献者
@@ -491,6 +493,7 @@ A: 该开关仅在魅族 Flyme 机型上出现（由设备能力探测决定）�
   <a href="https://github.com/YYan99"><img src="https://avatars.githubusercontent.com/u/74341446?v=4&s=80" width="80" height="80" alt="YYan99" title="YYan99" /></a>
   <a href="https://github.com/dwj20011206"><img src="https://avatars.githubusercontent.com/u/227370700?v=4&s=80" width="80" height="80" alt="dwj20011206" title="dwj20011206" /></a>
   <a href="https://github.com/WhiteMoon319"><img src="https://avatars.githubusercontent.com/u/194059949?v=4&s=80" width="80" height="80" alt="WhiteMoon319" title="WhiteMoon319" /></a>
+  <a href="https://github.com/cainiao-DaDiao"><img src="https://avatars.githubusercontent.com/u/348711373?v=4&s=80" width="80" height="80" alt="cainiao-DaDiao" title="cainiao-DaDiao" /></a>
 </p>
 
 ***

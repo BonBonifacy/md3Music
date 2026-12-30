@@ -44,8 +44,13 @@ Future<void> warmLoudnessCache() async {
 Future<void> _persistLoudnessCache() async {
   try {
     final prefs = await SharedPreferences.getInstance();
-    final entries = kugouUrlLoudness.entries
-        .take(_kugouLoudnessMax)
+    // 新条目由 _rememberLoudness 先 remove 再写入，顺序即新旧顺序（尾部最新），
+    // 截断必须取尾部，否则缓存满 300 条后落盘永远停留在最早的一批。
+    final all = kugouUrlLoudness.entries.toList();
+    final start =
+        all.length > _kugouLoudnessMax ? all.length - _kugouLoudnessMax : 0;
+    final entries = all
+        .sublist(start)
         .map((e) => {'u': e.key, 'l': e.value.lufs, 'p': e.value.peak})
         .toList();
     await prefs.setString(_kugouLoudnessPrefsKey, jsonEncode(entries));
@@ -909,6 +914,28 @@ class KugouPlayUrl {
     final source = data is Map<String, dynamic>
         ? {...json, ...data}
         : json;
+    // /song/url/new（/v6/priv_url）把 volume/volume_peak/volume_gain 放在
+    // data[0].info 下，响度读取以 info 为底层、外层字段优先。
+    final infoRaw = source['info'] ?? (data is Map ? data['info'] : null);
+    final loudness = infoRaw is Map
+        ? {...Map<String, dynamic>.from(infoRaw), ...source}
+        : source;
+    final lufsRaw = _optDouble(loudness['volume'] ?? loudness['volume_lufs']);
+    // 与 EchoMusic resolveTrackLoudness 同口径校验：上游未分析时以 "0" 占位，
+    // 合法集总响度必在 (-70, 0) LUFS，否则视为无响度，避免按 0 LUFS 误压 -14dB。
+    final lufs = lufsRaw != null && lufsRaw > -70 && lufsRaw < 0
+        ? lufsRaw
+        : null;
+    final peakRaw = _optDouble(loudness['volume_peak'] ?? loudness['volumePeak']);
+    final volumePeakDb =
+        lufs != null && peakRaw != null && peakRaw >= -120 && peakRaw <= 24
+        ? peakRaw
+        : null;
+    final gainRaw = _optDouble(loudness['volume_gain'] ?? loudness['volumeGain']);
+    final volumeGainDb =
+        lufs != null && gainRaw != null && gainRaw >= -24 && gainRaw <= 24
+        ? gainRaw
+        : null;
     dynamic rawUrl = json['url'] ?? json['play_url'] ?? '';
     String url;
     if (rawUrl is List && rawUrl.isNotEmpty) {
@@ -940,9 +967,9 @@ class KugouPlayUrl {
       ),
       quality: _str(json['quality'] ?? '128'),
       isTrial: isTrial,
-      volumeLufs: _optDouble(source['volume'] ?? source['volume_lufs']),
-      volumePeakDb: _optDouble(source['volume_peak'] ?? source['volumePeak']),
-      volumeGainDb: _optDouble(source['volume_gain'] ?? source['volumeGain']),
+      volumeLufs: lufs,
+      volumePeakDb: volumePeakDb,
+      volumeGainDb: volumeGainDb,
     ).. _rememberLoudness();
   }
 
@@ -3967,15 +3994,42 @@ int? _listenItemPlayCount(Map<String, dynamic> item) {
   return null;
 }
 
-/// 播放时间候选字段 → 归一化为秒级时间戳（≤10 位视为秒，>10 位视为毫秒）。
-int _listenItemTimestampSec(Map<String, dynamic> item) {
-  for (final key in const ['timestamp', 'time', 'ot', 'play_time', 'last_time']) {
+/// 历史记录时间戳合理范围（秒）：2000-01-01 ~ 2100-01-01。
+/// 用来过滤 `time`/`timestamp` 等字段里可能混入的时长、序号等非 Unix 时间值。
+const int _minHistoryTimestampSec = 946684800;
+const int _maxHistoryTimestampSec = 4102444800;
+
+/// 单层记录里的播放时间 → 归一化为秒级时间戳（>10 位视为毫秒）。
+/// `ot` 是 `/user/history` 与概念版 `/youth/playhistory/get` 已确认的播放时间，
+/// 必须优先；其余别名只在缺失时兜底，避免条目上的其他 `time` 字段带偏排序。
+int _historyTimestampFromMap(Map<String, dynamic> item) {
+  for (final key in const ['ot', 'play_time', 'last_time', 'timestamp', 'time']) {
     final v = item[key];
     final n = v is num
-        ? v.toInt()
+        ? (v.isFinite ? v.toInt() : null)
         : int.tryParse('${v ?? ''}');
     if (n == null || n <= 0) continue;
-    return n <= 9999999999 ? n : n ~/ 1000;
+    final sec = n <= 9999999999 ? n : n ~/ 1000;
+    if (sec < _minHistoryTimestampSec || sec > _maxHistoryTimestampSec) {
+      continue;
+    }
+    return sec;
+  }
+  return 0;
+}
+
+/// 播放时间候选字段 → 归一化为秒级时间戳；无有效时间返回 0。
+int _listenItemTimestampSec(Map<String, dynamic> item) {
+  final direct = _historyTimestampFromMap(item);
+  if (direct > 0) return direct;
+  // 兼容记录元数据包在记录层（history / play_history / record）的响应；
+  // 不读取歌曲 info，避免把 info 里的时长等字段误当播放时间。
+  for (final key in const ['history', 'play_history', 'record']) {
+    final inner = item[key];
+    if (inner is Map) {
+      final ts = _historyTimestampFromMap(Map<String, dynamic>.from(inner));
+      if (ts > 0) return ts;
+    }
   }
   return 0;
 }

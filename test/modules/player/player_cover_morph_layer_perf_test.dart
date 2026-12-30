@@ -102,13 +102,13 @@ void main() {
 
   /// 屏幕上真正生效的圆角 = 局部半径 × scale（子树被 Transform 缩放）。
   /// 与 player_cover_morph_test.dart 的 screenRadiusAt 同一算法：
-  /// 边长与圆角都按**平抛的加速项** q = p² 走（见 coverMorphFlightRect）。
+  /// 三轴全线性（见 coverMorphFlightRect 注释），边长与圆角都按进度 p 线性走。
   double screenRadiusAt(WidgetTester tester, double p) {
     final local = (tester.widget<ClipRRect>(layerClip()).borderRadius
             as BorderRadius)
         .topLeft
         .x;
-    final targetWidth = 44 + (720 - 44) * p * p;
+    final targetWidth = 44 + (720 - 44) * p;
     return local * (targetWidth / 720);
   }
 
@@ -143,11 +143,11 @@ void main() {
       expect(playerCoverMorphDebugLayerBuilds, steps.length);
       expect(playerCoverMorphDebugLayerBuilds, greaterThanOrEqualTo(2));
 
-      // 圆角逐帧变化：屏幕半径 = 6 + (16-6) × q，q 是平抛的加速项 = expansion²。
+      // 圆角逐帧变化：屏幕半径 = 6 + (16-6) × p（三轴全线性，见 coverMorphFlightRect）。
       for (var i = 0; i < radii.length; i++) {
         expect(
           radii[i],
-          closeTo(6 + 10 * steps[i] * steps[i], 1e-6),
+          closeTo(6 + 10 * steps[i], 1e-6),
           reason: 'p=${steps[i]} 的屏幕圆角',
         );
         if (i > 0) {
@@ -192,6 +192,39 @@ void main() {
         playerCoverMorphDebugArtworkBuilds,
         1,
         reason: '签名全程未变，飞行封面子树应 memo 复用；改前基线为每帧 1 次',
+      );
+    });
+
+    testWidgets('暂停态（0.85× 视觉盒）飞行层仍按 settled 布局满尺寸解码', (
+      tester,
+    ) async {
+      // 暂停态真实封面在 AnimatedScale(0.85) 内层、布局仍是 720；飞行层视觉盒子
+      // 只有 612，若按盒子宽度选档就会落到比播放页低一档的 ResizeImage 键，
+      // 落地换手要重新解码。显式传 decodeLogicalWidth=720 后两边同键。
+      bus.publishFull(
+        measured: settled,
+        logicalSize: const Size(720, 720),
+        pageOffset: Offset.zero,
+        songId: 's1',
+        artworkUri: 'https://cdn.example.com/paused.jpg',
+        fallbackFilePath: null,
+        iconSize: 48,
+        placeholderColor: const Color(0xFF000000),
+        eligible: true,
+        settledArtworkScale: 0.85,
+        settledArtworkAnchor: Alignment.center,
+      );
+      playerExpansion.value = 0.0;
+      await pumpLayer(tester);
+      playerExpansion.value = 0.5;
+      await tester.pump();
+
+      final artwork = tester.widget<PlayerArtworkImage>(layerArtwork());
+      expect(artwork.decodeLogicalWidth, settled.width);
+      expect(
+        tester.getSize(layerArtwork()),
+        Size(settled.width * 0.85, settled.height * 0.85),
+        reason: '视觉盒仍是 0.85×（飞行几何不变），只有解码档位按布局满尺寸',
       );
     });
   });

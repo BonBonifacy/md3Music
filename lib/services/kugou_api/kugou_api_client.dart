@@ -1446,6 +1446,11 @@ class KugouApiClient {
               bitRate: result.bitRate,
               quality: q,
               isTrial: false,
+              // 上游 /song/url 的响度元数据必须随重建结果保留，
+              // 否则调用方读到的永远 null（音量均衡失效）。
+              volumeLufs: result.volumeLufs,
+              volumePeakDb: result.volumePeakDb,
+              volumeGainDb: result.volumeGainDb,
             );
           }
           if (best == null ||
@@ -1464,6 +1469,9 @@ class KugouApiClient {
           bitRate: best.bitRate,
           quality: best.quality,
           isTrial: false,
+          volumeLufs: best.volumeLufs,
+          volumePeakDb: best.volumePeakDb,
+          volumeGainDb: best.volumeGainDb,
         );
       }
 
@@ -5273,15 +5281,20 @@ class KugouApiClient {
   }
 
   // ==================== Youth Channel ====================
+  //
+  // 频道订阅状态会随用户操作变化，且 Rust apicache 的 key 不含登录态，
+  // 所有频道接口统一 noCache 绕过本地 120s 缓存，避免订阅/取消订阅后
+  // 仍拿到旧列表或旧订阅状态。
 
   Future<Map<String, dynamic>?> getYouthChannels() async {
-    return await _get(KugouEndpoints.youthChannelAll);
+    return await _get(KugouEndpoints.youthChannelAll, noCache: true);
   }
 
   Future<Map<String, dynamic>?> getYouthChannelDetail(String channelId) async {
     return await _get(
       KugouEndpoints.youthChannelDetail,
       queryParameters: {'global_collection_id': channelId},
+      noCache: true,
     );
   }
 
@@ -5289,6 +5302,7 @@ class KugouApiClient {
     return await _get(
       KugouEndpoints.youthChannelAmway,
       queryParameters: {'global_collection_id': channelId},
+      noCache: true,
     );
   }
 
@@ -5296,6 +5310,7 @@ class KugouApiClient {
     return await _get(
       KugouEndpoints.youthChannelSimilar,
       queryParameters: {'channel_id': channelId},
+      noCache: true,
     );
   }
 
@@ -5306,6 +5321,7 @@ class KugouApiClient {
     return await _get(
       KugouEndpoints.youthChannelSub,
       queryParameters: {'global_collection_id': channelId, 't': t},
+      noCache: true,
     );
   }
 
@@ -5321,6 +5337,7 @@ class KugouApiClient {
         'page': page,
         'pagesize': pagesize,
       },
+      noCache: true,
     );
   }
 
@@ -5331,6 +5348,7 @@ class KugouApiClient {
     return await _get(
       KugouEndpoints.youthChannelSongDetail,
       queryParameters: {'global_collection_id': channelId, 'fileid': fileid},
+      noCache: true,
     );
   }
 

@@ -50,6 +50,9 @@ class AudioService {
   /// （「硬件解码播放」让路判定会读它，而 Web 端该功能整体不可用）。
   bool get volumeNormalizationEnabled => false;
 
+  /// Web 端没有 Media3 的 PCM 边缘静音处理器，保持空操作对齐 API。
+  Future<void> setEdgeSilenceSkipEnabled(bool enabled) async {}
+
   /// Web 端无 Android 音频会话 ID。
   int? get androidAudioSessionId => null;
 
@@ -78,12 +81,16 @@ class AudioService {
   /// 焦点中断 duck 因子（Web 端恒为 1.0）。
   double get focusDuckFactor => 1.0;
 
+  /// 当前活动播放器应输出的有效音量（Web 端无音量均衡链路）。
+  double get activePlaybackVolumeTarget => 1.0;
+
   /// 与 io 端对齐：上层注册的自动恢复回调（Web 端无音频焦点，不会触发）。
   Future<void> Function()? autoResumeRequest;
 
   /// 与 io 端对齐：用户恢复淡入前的状态清理（Web 端无 duck 状态，空操作）。
   void prepareUserResumeFade() {}
-  void setUserResumeFadeVolumeGuard(bool active) {}
+  int beginUserResumeFadeVolumeGuard() => 1;
+  void endUserResumeFadeVolumeGuard(int token) {}
 
   /// Web 无原生斜坡能力，上层回退 Dart 逐步 setVolume。
   bool get supportsNativeResumeVolumeRamp => false;
@@ -272,6 +279,8 @@ class AudioService {
 
   Stream<bool> get crossfadingStream => const Stream.empty();
 
+  Duration get preparedCrossfadeStart => Duration.zero;
+
   Future<bool> prepareCrossfade(
     String url, {
     double speed = 1.0,
@@ -281,6 +290,8 @@ class AudioService {
     String? artUri,
     double? loudnessLufs,
     double? loudnessPeakDb,
+    double automixRate = 1.0,
+    Duration incomingStart = Duration.zero,
   }) async => false;
 
   void discardPreparedCrossfade() {}
@@ -288,6 +299,11 @@ class AudioService {
   Future<void> startCrossfade({
     required Duration duration,
     required double targetVolume,
+    double outgoingRateEnd = 1.0,
+    double incomingRateStart = 1.0,
+    double userSpeed = 1.0,
+    bool automixEq = false,
+    bool phaseLockEnabled = false,
     void Function()? onCrossover,
   }) async {}
 

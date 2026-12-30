@@ -57,7 +57,7 @@ void main() {
     expect(find.textContaining('zzyoxml/MD3Music'), findsOneWidget);
     expect(find.textContaining('请勿下载非可信渠道版本'), findsOneWidget);
     expect(find.textContaining('避免下载到恶意程序'), findsOneWidget);
-    expect(find.text('如果你是付费下载的，那你被骗了，不要支付任何费用！'), findsOneWidget);
+    expect(find.textContaining('如果你是付费下载的，那你被骗了'), findsOneWidget);
   });
 
   testWidgets('取消勾选后「下一步」仍可点，按下即自动补勾并继续', (tester) async {

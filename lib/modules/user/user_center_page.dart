@@ -27,7 +27,7 @@ import 'kugou_account_expired_dialog.dart';
 import '../settings/settings_page.dart';
 import 'cloud_music_page.dart';
 import 'listen_ranking_page.dart';
-import 'listen_wrapped_page.dart';
+import 'listening_rewind/listening_rewind_page.dart';
 import 'blacklist_page.dart';
 import 'login_devices_page.dart';
 import 'music_preference_page.dart';
@@ -151,7 +151,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
     final tt = Theme.of(context).textTheme;
 
     return Scaffold(
-      extendBodyBehindAppBar: glassAppBarFloats(),
+      extendBodyBehindAppBar: appBarFloats(context),
       appBar: ScrollAwareAppBar(
         title: '我的',
         // 有壁纸时顶栏完全透明（与发现页一致），无壁纸时恒不透明 surface
@@ -209,7 +209,7 @@ class _UserCenterPageState extends State<UserCenterPage> {
                   child: SizedBox(
                     height:
                         glassTopContentInset(context) +
-                        (glassAppBarFloats() ? _kAvatarOverhangY : 0),
+                        (appBarFloats(context) ? _kAvatarOverhangY : 0),
                   ),
                 ),
                 _buildUserHeader(cs, tt, kugou),
@@ -603,13 +603,10 @@ class _UserCenterPageState extends State<UserCenterPage> {
         TextButton.icon(
           onPressed: _syncingGrade ? null : () => _syncGradeFromCloud(kugou),
           icon: _syncingGrade
-              ? SizedBox(
-                  width: 12,
-                  height: 12,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 1.6,
-                    color: cs.onPrimaryContainer.withValues(alpha: 0.7),
-                  ),
+              ? M3ECircularProgressIndicator(
+                  size: 12,
+                  strokeWidth: 1.6,
+                  color: cs.onPrimaryContainer.withValues(alpha: 0.7),
                 )
               : Icon(
                   Icons.cloud_sync_outlined,
@@ -1279,11 +1276,8 @@ class _UserCenterPageState extends State<UserCenterPage> {
             _actionItem(cs, Icons.bar_chart, '排行', () {
               AdaptiveNav.openDetail(context, (_) => const ListenRankingPage());
             }),
-            _actionItem(cs, Icons.auto_awesome, '年度总结', () {
-              AdaptiveNav.openDetail(
-                context,
-                (_) => const ListenWrappedPage(),
-              );
+            _actionItem(cs, Icons.auto_awesome, '年度回顾', () {
+              showListeningRewind(context);
             }),
             _actionItem(cs, Icons.cloud, '云盘', () {
               AdaptiveNav.openDetail(context, (_) => const CloudMusicPage());

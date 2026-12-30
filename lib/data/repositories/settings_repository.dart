@@ -330,6 +330,20 @@ class SettingsRepository {
     await prefs.setString(_keyLiquidGlassStyleOverrides, value);
   }
 
+  /// 液态玻璃上划收起态右侧圆钮对应的主页 tab id，默认「我的」。
+  static const String glassSinkRightTabPreferenceKey =
+      'settings_glass_sink_right_tab';
+
+  Future<String> getGlassSinkRightTabId() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(glassSinkRightTabPreferenceKey) ?? 'user';
+  }
+
+  Future<void> setGlassSinkRightTabId(String tabId) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(glassSinkRightTabPreferenceKey, tabId);
+  }
+
   /// 云盘上传「匹配官方曲库」开关（云盘页上传菜单/上传队列面板内切换）。
   /// 默认开启：上传前按文件 MD5 调 KMR 匹配，命中后关联官方歌曲信息
   /// （官方歌名/歌手/歌词/封面）。
@@ -511,6 +525,23 @@ class SettingsRepository {
   Future<void> setNavBarScrollCollapseEnabled(bool enabled) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(navBarScrollCollapsePreferenceKey, enabled);
+  }
+
+  /// 底部导航栏与常驻 MiniPlayer 的毛玻璃模糊开关（**默认 false = 关闭**）。
+  ///
+  /// 开启后仅在紧凑布局（底部导航栏形态，非液态玻璃 / 非常驻悬浮播放器 /
+  /// 非桌面外壳 / 非 TV）生效，见 `lib/core/layout/bottom_chrome_frost.dart`。
+  static const String bottomChromeBlurPreferenceKey =
+      'settings_bottom_chrome_blur';
+
+  Future<bool> getBottomChromeBlurEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(bottomChromeBlurPreferenceKey) ?? false;
+  }
+
+  Future<void> setBottomChromeBlurEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(bottomChromeBlurPreferenceKey, enabled);
   }
 
   /// 主界面纵向滚动时播放条是否**下沉为悬浮胶囊**。**默认 true（开启）**。
@@ -1176,7 +1207,7 @@ class SettingsRepository {
 
   Future<bool> getDesktopLyricDoubleLine() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool('settings_dl_double_line') ?? false;
+    return prefs.getBool('settings_dl_double_line') ?? true;
   }
 
   Future<void> setDesktopLyricDoubleLine(bool v) async {
@@ -1771,6 +1802,21 @@ class SettingsRepository {
       _keyCrossfadeSeconds,
       seconds.clamp(kCrossfadeMinSeconds, kCrossfadeMaxSeconds),
     );
+  }
+
+  // ===== 无缝衔接（gapless）=====
+  static const String _keyGaplessEnabled = 'settings_gapless_enabled';
+
+  /// 提前把下一首交给播放器排队，当前曲播完后直接衔接。
+  /// 与“歌曲淡入淡出”互斥，由设置页保证不同时开启。
+  Future<bool> getGaplessEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyGaplessEnabled) ?? false;
+  }
+
+  Future<void> setGaplessEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyGaplessEnabled, value);
   }
 
   // ===== 自动混音（AutoMix）=====
@@ -2736,6 +2782,20 @@ class SettingsRepository {
   Future<void> setCarModePowerOffPause(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_keyCarModePowerOffPause, value);
+  }
+
+  /// 「投屏断连自动暂停 / 重连续播」开关（默认 true，避免下车断连后手机外放）。
+  static const String _keyCarProjectionPauseEnabled =
+      'settings_car_projection_pause_enabled';
+
+  Future<bool> getCarProjectionPauseEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyCarProjectionPauseEnabled) ?? true;
+  }
+
+  Future<void> setCarProjectionPauseEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyCarProjectionPauseEnabled, value);
   }
 
   /// 常驻播放器面板的宽度占比，默认 0.30。

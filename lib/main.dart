@@ -12,6 +12,7 @@ import 'app.dart';
 import 'core/build_flags.dart';
 import 'core/platform_capabilities.dart';
 import 'core/remote/tv_focus_debug.dart';
+import 'core/layout/bottom_chrome_frost.dart';
 import 'core/layout/responsive_layout.dart';
 import 'core/utils/app_haptics.dart';
 import 'core/services/accompany/accompany_source.dart';
@@ -298,7 +299,7 @@ Future<(bool, bool, bool, bool, ThemeMode?)> runBootstrap() async {
     needsOnboarding = !(prefs.getBool(kOnboardingCompletedKey) ?? false);
     initialUseBackgroundImage =
         prefs.getBool(ThemeProvider.backgroundImageEnabledPreferenceKey) ??
-            false;
+            true;
     // 主题模式：ThemeProvider._themeMode 的初值是 ThemeMode.system，而恢复持久值
     // 的 _loadThemeMode 是异步的。不在此播种的话，首帧会先按 system 渲染——锁浅色
     // 而系统深色时即开屏闪黑，随后才切到用户选择的模式。故必须 runApp 前同步就位。
@@ -342,6 +343,12 @@ Future<(bool, bool, bool, bool, ThemeMode?)> runBootstrap() async {
         prefs.getBool(SettingsRepository.navBarScrollCollapsePreferenceKey) ??
         false;
     kNavBarScrollCollapseEnabled.value = navBarScrollCollapse;
+    // 底部导航栏 + 常驻 MiniPlayer 毛玻璃模糊（默认关）：首帧前播种，避免开着的
+    // 用户冷启动先按普通栏渲染、再异步载入后跳变。TV 构建强制关（该形态不生效）。
+    kBottomChromeBlurEnabled.value = kTvBuild
+        ? false
+        : (prefs.getBool(SettingsRepository.bottomChromeBlurPreferenceKey) ??
+            false);
     // 滚动时播放条下沉为胶囊：默认开。与上一项**互斥** —— 两项都为真只可能来自
     // 旧版本遗留的「滚动时收起导航栏」，尊重用户显式选择：保留旧开关、本项置假。
     kMiniPlayerScrollSinkEnabled.value = navBarScrollCollapse

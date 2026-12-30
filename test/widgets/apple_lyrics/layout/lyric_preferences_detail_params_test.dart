@@ -370,7 +370,7 @@ void main() {
     });
   });
 
-  /// 歌词字体柔边抗锯齿：独立开关，默认关闭（= 历史锐利字形）。
+  /// 歌词字体柔边抗锯齿：独立开关，默认关闭。
   group('⑩ 字体柔边抗锯齿 softEdgeAntiAlias', () {
     test('默认关闭', () {
       expect(LyricPreferences.instance.softEdgeAntiAlias, isFalse);

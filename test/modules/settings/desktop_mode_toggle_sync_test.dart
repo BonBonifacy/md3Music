@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import '../../test_helpers/filesystem.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:md3music/core/layout/responsive_layout.dart';
@@ -10,14 +9,11 @@ import 'package:md3music/providers/theme_provider.dart';
 import 'package:md3music/providers/tab_config_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-// path_provider 的平台测试接口，用于隔离设置页初始化时的原生缓存目录查询。
-// ignore: depend_on_referenced_packages
-import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:md3music/core/services/desktop_lyric_service.dart';
 
 /// 「桌面布局」开关的 UI 回显一致性回归。
 ///
-/// **Bug**：用户开着桌面布局（左侧是侧栏），但设置页「导航与布局 →
+/// **Bug**：用户开着桌面布局（左侧是侧栏），但设置页「导航与窗口布局 →
 /// 桌面布局」开关显示为**关**。实查持久化 `settings_desktop_mode_enabled = True`
 /// —— 存储是对的，**是 UI 用了过时的本地字段**。
 ///
@@ -29,20 +25,13 @@ import 'package:md3music/core/services/desktop_lyric_service.dart';
 /// 开关就与实际生效状态相反，且**没有任何机制把它们拉回一致**。
 ///
 /// **修法**：开关直接读全局判定源，删掉重复的本地字段。
-class _TestPaths extends PathProviderPlatform {
-  @override
-  Future<String?> getExternalStoragePath() async =>
-      Directory('tmp/settings-desktop-toggle-test').absolute.path;
-}
-
 void main() {
     setUp(() => kDesktopModeEnabled.value = false);
   tearDown(() => kDesktopModeEnabled.value = false);
 
   Future<void> pumpSettings(WidgetTester tester) async {
-    final paths = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = _TestPaths();
-    addTearDown(() => PathProviderPlatform.instance = paths);
+
+    useTestPathProvider('desktop_mode_toggle_sync');
 
     // 持久化里是"开启桌面布局"
     SharedPreferences.setMockInitialValues({
@@ -67,11 +56,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// 进入「外观 → 导航与布局 → 桌面布局」三级页
+  /// 进入「外观 → 导航与窗口布局 → 桌面布局」三级页
   Future<void> openDesktopToggle(WidgetTester tester) async {
     await tester.tap(find.widgetWithText(ListTile, '外观'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('导航与布局'));
+    await tester.tap(find.text('导航与窗口布局'));
     await tester.pumpAndSettle();
   }
 

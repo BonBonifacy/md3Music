@@ -248,8 +248,8 @@ jobs:
       # ============================================================
       - name: Flutter pub get
         run: flutter pub get
-      # 标准版恢复 Impeller 默认渲染；TV 单独保留 Skia。
-      - name: Flutter build APK (lite, arm64-v8a, Impeller)
+      # 标准版 64 位使用 Impeller；标准版 32 位（老设备）与 TV 使用 Skia。
+      - name: Flutter build APK (标准版, arm64-v8a, Impeller)
         run: |
           flutter build apk --release --flavor lite --split-per-abi --target-platform android-arm64 \
             --android-project-arg=md3EnableImpeller=true \
@@ -257,7 +257,15 @@ jobs:
             --build-name=${{ steps.version.outputs.version }} \
             --build-number=${{ steps.version.outputs.versionCode }} \
             --obfuscate --split-debug-info=build/symbols/std-arm64
-      - name: Flutter build Apple Music package APK (lite flavor, arm64-v8a, Impeller)
+      - name: Flutter build APK (标准版, armeabi-v7a, Skia)
+        run: |
+          flutter build apk --release --flavor lite --split-per-abi --target-platform android-arm \
+            --android-project-arg=md3EnableImpeller=false \
+            --dart-define=APP_VERSION=${{ steps.version.outputs.version }} \
+            --build-name=${{ steps.version.outputs.version }} \
+            --build-number=${{ steps.version.outputs.versionCode }} \
+            --obfuscate --split-debug-info=build/symbols/std-arm32
+      - name: Flutter build Apple Music package APK (arm64-v8a, Impeller)
         run: |
           set -euo pipefail
           apk_dir="build/app/outputs/flutter-apk"
@@ -275,17 +283,7 @@ jobs:
           mv "$lite_backup" "$lite_apk"
 
       # TV 版：MD3_TV 旗标启用 dpad 遥控导航；不含 3D / USB 独占 / 歌词推送。
-      # TV 全部使用 Skia 渲染引擎，并产出 arm64 + armv7(32位) 两个 ABI。
-      - name: Flutter build TV APK (tv flavor, arm64-v8a, Skia)
-        run: |
-          flutter build apk --release --flavor tv --split-per-abi --target-platform android-arm64 \
-            --android-project-arg=md3EnableImpeller=false \
-            --dart-define=MD3_TV=true \
-            --dart-define=APP_VERSION=${{ steps.version.outputs.version }} \
-            --build-name=${{ steps.version.outputs.version }} \
-            --build-number=${{ steps.version.outputs.versionCode }} \
-            --obfuscate --split-debug-info=build/symbols/tv-arm64
-
+      # TV 仅发布 armeabi-v7a（32 位），使用 Skia 渲染引擎。
       - name: Flutter build TV APK (tv flavor, armeabi-v7a, Skia)
         run: |
           flutter build apk --release --flavor tv --split-per-abi --target-platform android-arm \
@@ -310,16 +308,16 @@ jobs:
           set -euo pipefail
           apk_dir="build/app/outputs/flutter-apk"
           ver="${{ steps.version.outputs.version }}"
-          # $1=原文件名 $2=flavor 键 $3=abi 键
+          # $1=原文件名 $2=发布名后缀（含前导 -）
           rename_apk() {
-            local src="$apk_dir/$1"
+            local src="$apk_dir/$1" suffix="$2"
             test -f "$src"
-            mv "$src" "$apk_dir/MD3Music-${ver}-$2-$3.apk"
+            mv "$src" "$apk_dir/MD3Music-${ver}${suffix}.apk"
           }
-          rename_apk app-arm64-v8a-lite-release.apk       standard    arm64-v8a
-          rename_apk app-apple-music-arm64-v8a-release.apk apple-music arm64-v8a
-          rename_apk app-arm64-v8a-tv-release.apk          tv          arm64-v8a
-          rename_apk app-armeabi-v7a-tv-release.apk        tv          armeabi-v7a
+          rename_apk app-arm64-v8a-lite-release.apk       "-standard-arm64-v8a"
+          rename_apk app-armeabi-v7a-lite-release.apk     "-armeabi-v7a"
+          rename_apk app-apple-music-arm64-v8a-release.apk "-apple-music-arm64-v8a"
+          rename_apk app-armeabi-v7a-tv-release.apk        "-tv-armeabi-v7a"
           echo "=== 重命名后的产物 ==="
           ls -lh "$apk_dir"/
 
@@ -368,9 +366,9 @@ jobs:
 
           ver="${{ steps.version.outputs.version }}"
           # 产物已在上一步改为 ASCII 发布名（规则与本文件 Rename 步骤同步）
-          lite_apk="$apk_dir/MD3Music-${ver}-standard-arm64-v8a.apk"
+          std64_apk="$apk_dir/MD3Music-${ver}-standard-arm64-v8a.apk"
+          std32_apk="$apk_dir/MD3Music-${ver}-armeabi-v7a.apk"
           am_apk="$apk_dir/MD3Music-${ver}-apple-music-arm64-v8a.apk"
-          tv64_apk="$apk_dir/MD3Music-${ver}-tv-arm64-v8a.apk"
           tv32_apk="$apk_dir/MD3Music-${ver}-tv-armeabi-v7a.apk"
 
           apk_id() { "$aapt2" dump badging "$1" | sed -n "s/^package: name='\([^']*\)'.*/\1/p"; }
@@ -423,37 +421,38 @@ jobs:
               exit 1
             fi
           done
-          no_infer_assets "$lite_apk"
+          no_infer_assets "$std64_apk"
+          no_infer_assets "$std32_apk"
           no_infer_assets "$am_apk"
-          no_infer_assets "$tv64_apk"
           no_infer_assets "$tv32_apk"
 
           # 包名校验
-          assert_eq "$(apk_id "$lite_apk")" "com.md3music.md3music" "lite 包名"
+          assert_eq "$(apk_id "$std64_apk")" "com.md3music.md3music" "standard-arm64 包名"
+          assert_eq "$(apk_id "$std32_apk")" "com.md3music.md3music" "standard-arm32 包名"
           assert_eq "$(apk_id "$am_apk")" "com.apple.android.music" "apple-music 包名"
-          assert_eq "$(apk_id "$tv64_apk")" "com.md3music.md3music.tv" "tv-arm64 包名"
           assert_eq "$(apk_id "$tv32_apk")" "com.md3music.md3music.tv" "tv-arm32 包名"
 
           # ABI 校验：arm64 包只含 arm64-v8a，arm32 包只含 armeabi-v7a
           # aapt2 输出自带单引号（native-code: 'arm64-v8a'），故期望值含引号
-          assert_eq "$(native_code "$lite_apk")"  "'arm64-v8a'"     "lite ABI"
+          assert_eq "$(native_code "$std64_apk")" "'arm64-v8a'"     "standard-arm64 ABI"
+          assert_eq "$(native_code "$std32_apk")" "'armeabi-v7a'"   "standard-arm32 ABI"
           assert_eq "$(native_code "$am_apk")"     "'arm64-v8a'"     "apple-music ABI"
-          assert_eq "$(native_code "$tv64_apk")"   "'arm64-v8a'"     "tv-arm64 ABI"
           assert_eq "$(native_code "$tv32_apk")"   "'armeabi-v7a'"   "tv-arm32 ABI"
 
-          # 引擎校验：lite / apple-music → Impeller（true），tv → Skia（false）
-          assert_eq "$(impeller_val "$lite_apk")" "true" "lite 引擎(Impeller)"
+          # 引擎校验：标准版64位 / apple-music → Impeller（true），
+          # 标准版32位 / tv → Skia（false）
+          assert_eq "$(impeller_val "$std64_apk")" "true" "standard-arm64 引擎(Impeller)"
+          assert_eq "$(impeller_val "$std32_apk")" "false" "standard-arm32 引擎(Skia)"
           assert_eq "$(impeller_val "$am_apk")"  "true"  "apple-music 引擎(Impeller)"
-          assert_eq "$(impeller_val "$tv64_apk")" "false" "tv-arm64 引擎(Skia)"
           assert_eq "$(impeller_val "$tv32_apk")" "false" "tv-arm32 引擎(Skia)"
-          echo "引擎校验完成：lite/apple-music=Impeller, tv=Skia"
+          echo "引擎校验完成：standard-arm64/apple-music=Impeller, standard-arm32/tv=Skia"
 
           # TV 包专项校验（与 ci.yml 同口径）：不含 USB 独占驱动，且 MD3_TV 旗标生效
           # 注意：函数内必须 return 而非 exit —— exit 只会退出子 shell，
           # 父脚本会继续往下跑，导致"报了错但仍然上传 Release"。
           # 开启 --obfuscate 后 libapp.so 内无明文 Dart 符号，MD3_TV 旗标校验
           # 改查 --split-debug-info 产出的符号表（JSON，保留原始函数/类名，
-          # 与 APK 一一对应：tv-arm64/tv-arm32 目录即本次 TV 构建产物）。
+          # 与 APK 一一对应：tv-arm32 目录即本次 TV 构建产物）。
           check_tv() {
             local f="$1" symbols="$2" name
             name=$(basename "$f")
@@ -474,7 +473,7 @@ jobs:
           # bash 的 `A || B && C` 是**左结合** = `(A || B) && C`：
           # check_tv 成功(0) → `||` 短路 → `&& exit 1` **照样执行** ⇒
           # 校验全部通过反而中止构建（2026-10-12 v6.0.0 连续失败的真凶）。
-          for tv_pair in "$tv64_apk:build/symbols/tv-arm64/app.android-arm64.symbols" "$tv32_apk:build/symbols/tv-arm32/app.android-arm.symbols"; do
+          for tv_pair in "$tv32_apk:build/symbols/tv-arm32/app.android-arm.symbols"; do
             f="${tv_pair%%:*}"; symbols="${tv_pair##*:}"
             if ! check_tv "$f" "$symbols"; then
               if [ "$VERIFY_MODE" = "strict" ]; then exit 1; fi
@@ -588,11 +587,11 @@ jobs:
             echo "_Built: $(date -u '+%Y-%m-%d %H:%M UTC')_"
             echo ""
             echo "### Downloads"
-            echo "- **MD3Music-${VERSION}-standard-arm64-v8a.apk** — （推荐）标准版-64位：大多数现代 Android 设备"
-            echo "- **MD3Music-${VERSION}-apple-music-arm64-v8a.apk** — 随身听兼容版-64位：Vivo 原子随身听兼容包（包名 \`com.apple.android.music\`，不含 3D 封面）"
-            echo "- **MD3Music-${VERSION}-tv-arm64-v8a.apk** — TV版-64位：Android TV 专用包（D-pad 遥控导航，包名后缀 \`.tv\`，Skia）"
-            echo "- **MD3Music-${VERSION}-tv-armeabi-v7a.apk** — TV版-32位：Android TV 专用包（D-pad 遥控导航，包名后缀 \`.tv\`，Skia）"
-            echo "- **md3music-windows-${VERSION}.zip** — Windows 便携版：解压后运行 \`md3music.exe\` 即可（自带 VC++ 运行库）"
+            echo "- **MD3Music-${VERSION}-standard-arm64-v8a.apk** — 标准版 · Impeller（推荐）"
+            echo "- **MD3Music-${VERSION}-armeabi-v7a.apk** — 标准版 · Skia（老设备）"
+            echo "- **MD3Music-${VERSION}-apple-music-arm64-v8a.apk** — 随身听兼容版 · Vivo 原子随身听 · Impeller（包名 \`com.apple.android.music\`，不含 3D 封面）"
+            echo "- **MD3Music-${VERSION}-tv-armeabi-v7a.apk** — TV 版 · Android TV 32 位 · Skia（适用于老旧电视盒子）"
+            echo "- **md3music-windows-${VERSION}.zip** — Windows 便携版 · 解压后运行 \`md3music.exe\`，自带 VC++ 运行库"
             echo "- **MD3Music-${VERSION}-symbols.zip** — （普通用户无需下载）混淆符号表：仅供开发者用 \`flutter symbolize\` 还原崩溃堆栈，需与同版本 APK 配套"
             echo ""
             echo "### 更新内容 (${RANGE:-最近 20 条})"

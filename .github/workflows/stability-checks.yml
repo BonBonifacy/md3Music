@@ -6,6 +6,8 @@ on:
   pull_request:
     branches: [rust-local-two, rust-local-force]
   workflow_dispatch:
+  schedule:
+    - cron: '17 18 * * 0'
 
 permissions:
   contents: read
@@ -31,21 +33,6 @@ jobs:
           ./scripts/md3.ps1 help
           ./scripts/md3.ps1 verify -Quiet
 
-      - name: Run console event decoding regressions
-        if: ${{ hashFiles('scripts/lib/ui.tests.ps1') != '' }}
-        shell: pwsh
-        run: ./scripts/lib/ui.tests.ps1
-
-      - name: Run public export surface regressions
-        if: ${{ hashFiles('scripts/lib/public_export_surface.tests.ps1') != '' }}
-        shell: pwsh
-        run: ./scripts/lib/public_export_surface.tests.ps1
-
-      - name: Run build variant and stem-model injection regressions
-        if: ${{ hashFiles('scripts/lib/flavor_variant.tests.ps1') != '' }}
-        shell: pwsh
-        run: ./scripts/lib/flavor_variant.tests.ps1
-
       - name: Verify exported build scripts
         if: ${{ hashFiles('scripts/md3.ps1') == '' }}
         shell: pwsh
@@ -61,12 +48,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Public Python bridge syntax check failed' }
 
   flutter-core:
-    name: Flutter core regressions
-    runs-on: ubuntu-latest
+    name: Flutter ${{ matrix.variant }} shard ${{ matrix['shard-index'] }}
+    runs-on: ${{ matrix.variant == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {variant: default, shard-index: 0, shards: 6}
+          - {variant: default, shard-index: 1, shards: 6}
+          - {variant: default, shard-index: 2, shards: 6}
+          - {variant: default, shard-index: 3, shards: 6}
+          - {variant: default, shard-index: 4, shards: 6}
+          - {variant: default, shard-index: 5, shards: 6}
+          - {variant: tv, shard-index: 0, shards: 1}
+          - {variant: full, shard-index: 0, shards: 1}
+          - {variant: windows, shard-index: 0, shards: 1}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -77,118 +79,119 @@ jobs:
       - name: Resolve dependencies
         run: flutter pub get
 
+      - name: Check changed test hygiene on pull requests
+        if: hashFiles('scripts/tools/check_test_hygiene.dart') != '' && github.event_name == 'pull_request' && matrix.variant == 'default' && matrix['shard-index'] == 0
+        run: dart run scripts/tools/check_test_hygiene.dart --changed --base="origin/${{ github.base_ref }}" --require-ci-discovery
+
+      - name: Check changed test hygiene on pushes
+        if: hashFiles('scripts/tools/check_test_hygiene.dart') != '' && github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && matrix.variant == 'default' && matrix['shard-index'] == 0
+        run: dart run scripts/tools/check_test_hygiene.dart --changed --base="${{ github.event.before }}" --require-ci-discovery
+
+      - name: Check full test hygiene and CI discovery
+        if: hashFiles('scripts/tools/check_test_hygiene.dart') != '' && matrix.variant == 'default' && matrix['shard-index'] == 0
+        run: |
+          dart run scripts/tools/check_test_hygiene.dart --all --require-ci-discovery
+          dart run scripts/tools/test_suites.dart verify-ci
+
       - name: Analyze Dart sources
+        if: matrix.variant == 'default' && matrix['shard-index'] == 0
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Run download queue, tags and embedded lyrics regressions
+        if: matrix.variant == 'default' && matrix['shard-index'] == 0
         run: flutter test --reporter expanded --concurrency=1 test/core/services/download/ test/modules/download/ test/providers/download_provider_test.dart test/data/models/download_task_test.dart test/data/repositories/download_repository_test.dart test/core/utils/download_embedded_lyric_readback_test.dart test/core/utils/local_lyric_loader_test.dart
 
-      - name: Run playback state and provider regressions
+      - name: Run discovered Flutter suites
+        if: hashFiles('scripts/tools/test_suites.dart') != ''
         run: >-
-          flutter test --reporter expanded --concurrency=1
-          test/core/services/playback_command_dispatcher_test.dart
-          test/core/services/media_command_ack_router_test.dart
-          test/core/services/player_frame_driver_test.dart
-          test/providers/playback_request_gate_test.dart
-          test/providers/playback_error_event_gate_test.dart
-          test/providers/playback_recovery_flight_test.dart
-          test/providers/playback_recovery_budget_test.dart
-          test/providers/playback_progress_gate_test.dart
-          test/providers/playback_stall_policy_test.dart
-          test/providers/player_provider_cdn_stall_position_test.dart
-          test/core/services/audio_source_load_deadline_test.dart
-          test/providers/kugou_provider_test.dart
-          test/services/player_provider_request_race_test.dart
+          dart run scripts/tools/test_suites.dart run
+          --variant=${{ matrix.variant }}
+          --shard-index=${{ matrix['shard-index'] }}
+          --shards=${{ matrix.shards }}
+          --concurrency=2
 
-      - name: Run local server, API, and persistence regressions
-        run: >-
-          flutter test --reporter expanded --concurrency=1
-          test/services/local_server_lifecycle_test.dart
-          test/services/kugou_api_inflight_lifecycle_test.dart
-          test/services/kugou_api/kugou_api_client_test.dart
-          test/services/kugou_api/kugou_models_test.dart
-          test/services/kugou_api/listen_together_models_test.dart
-          test/data/repositories/player_state_repository_test.dart
-          test/providers/playback_error_presentation_test.dart
-          test/widgets/playback_status_feedback_state_test.dart
-          test/widgets/playback_status_feedback_test.dart
-          test/widgets/full_player_narrow_layout_test.dart
-          test/modules/user/favorites_page_lifecycle_test.dart
-          test/widgets/local_server_down_banner_test.dart
-          test/core/services/local_artwork_cache_test.dart
+      # Public exports omit the internal test runner.
+      - name: Run Flutter shards in public exports
+        if: matrix.variant == 'default' && hashFiles('scripts/tools/test_suites.dart') == ''
+        shell: bash
+        run: |
+          mapfile -d '' suites < <(git ls-files -z 'test/*_test.dart' ':!test/variants/*')
+          flutter test --reporter expanded --concurrency=2 \
+            --shard-index=${{ matrix['shard-index'] }} --total-shards=${{ matrix.shards }} "${suites[@]}"
 
-      - name: Run non-public regression under test/private
-        if: ${{ hashFiles('test/private/*.dart') != '' }}
-        run: >-
-          flutter test --reporter expanded --concurrency=1
-          test/private/
+      - name: Run full build tests in public exports
+        if: matrix.variant == 'full' && hashFiles('scripts/tools/test_suites.dart') == ''
+        run: flutter test --dart-define=MD3_FULL=true test/variants/full
 
-      - name: Run playback URL deadline regression
-        run: >-
-          flutter test --reporter expanded --concurrency=1
-          test/services/kugou_api/playback_url_deadline_test.dart
+      - name: Run TV tests in public exports
+        if: matrix.variant == 'tv' && hashFiles('scripts/tools/test_suites.dart') == ''
+        shell: bash
+        run: |
+          mapfile -t suites < <(git grep -l 'skip: !kTvBuild' -- 'test/*_test.dart')
+          test "${#suites[@]}" -gt 0
+          flutter test --dart-define=MD3_TV=true "${suites[@]}"
 
-      - name: Run lyric lookup and parsing regressions
-        run: >-
-          flutter test --reporter expanded --concurrency=1
-          test/providers/lyric_request_lifecycle_test.dart
-          test/providers/kugou_provider_lyric_lifecycle_test.dart
-          test/widgets/page_desktop_lyric_dedup_test.dart
-          test/services/kugou_api/lyric_lookup_result_test.dart
-          test/services/kugou_api/lyric_lookup_client_test.dart
-          test/core/services/desktop_lyric_parse_test.dart
-          test/widgets/apple_lyrics/lyric_position_test.dart
+      - name: Setup MSVC x64 environment
+        if: matrix.variant == 'windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'MSVC x64 toolchain not found' }
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvarsall.bat'
+          cmd.exe /d /s /c "`"$vcvars`" x64 && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') {
+              "$($matches[1])=$($matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
+          "MD3_VCVARSALL=$vcvars" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Run lyric parser stress regressions
-        run: >-
-          flutter test --reporter expanded --concurrency=1
-          test/widgets/apple_lyrics/parsers/lyric_parser_chain_test.dart
+      - name: Run Windows PowerShell regressions
+        if: matrix.variant == 'windows' && hashFiles('scripts/lib/*.tests.ps1') != ''
+        shell: pwsh
+        run: |
+          $tests = Get-ChildItem scripts/lib -Filter '*.tests.ps1' -File | Sort-Object Name
+          if ($tests.Count -ne 6) { throw "Expected 6 PowerShell suites, got $($tests.Count)" }
+          foreach ($test in $tests) {
+            if ($test.Name -eq 'windows_shell_icons.tests.ps1') {
+              & $test.FullName -VcVars $env:MD3_VCVARSALL
+            } else {
+              & $test.FullName
+            }
+            if ($LASTEXITCODE -ne 0) { throw "$($test.Name) failed" }
+          }
 
-      - name: Run lyric position synchronization regression
-        run: >-
-          flutter test --reporter expanded --concurrency=1
-          test/widgets/apple_lyrics/apple_lyrics_view_position_decouple_test.dart
+      - name: Run Windows native source-contract regressions
+        if: matrix.variant == 'windows'
+        shell: pwsh
+        run: |
+          $tests = Get-ChildItem test/windows -Filter '*_test.py' -File | Sort-Object Name
+          if ($tests.Count -ne 9) { throw "Expected 9 Windows native suites, got $($tests.Count)" }
+          foreach ($test in $tests) {
+            python $test.FullName
+            if ($LASTEXITCODE -ne 0) { throw "$($test.Name) failed" }
+          }
 
-      - name: Run lyric rendering and artwork regressions
-        run: >-
-          flutter test --reporter expanded --concurrency=1
-          test/widgets/apple_lyrics/layout/lyric_layout_inactive_scale_test.dart
-          test/widgets/apple_lyrics/renderers/emphasize_effect_test.dart
-          test/widgets/apple_lyrics/renderers/line_renderer_test.dart
-          test/widgets/apple_lyrics/renderers/word_renderer_test.dart
-          test/widgets/apple_lyrics/apple_lyrics_view_test.dart
-          test/widgets/depth_shader_cover_test.dart
-          test/widgets/dynamic_cover_view_test.dart
-          test/widgets/player_artwork_preload_test.dart
-
-      - name: Run queue panel widget regressions
-        run: >-
-          flutter test --reporter expanded --concurrency=1
-          test/widgets/song_list_item_selector_test.dart
-          test/widgets/player_playlist_view_test.dart
-
-      - name: Run Personal FM queue continuation regressions
-        run: >-
-          flutter test --reporter expanded --concurrency=1
-          test/modules/personal_fm/personal_fm_section_test.dart
-
-      - name: Run car mode layout regressions
-        run: >-
-          flutter test --reporter expanded --concurrency=1
-          test/player/car_mode_layout_test.dart
+      - name: Upload Flutter test health report
+        if: always() && hashFiles('scripts/tools/test_suites.dart') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: flutter-test-results-${{ matrix.variant }}-${{ matrix['shard-index'] }}
+          if-no-files-found: error
+          path: build/test-results/${{ matrix.variant }}-${{ matrix['shard-index'] }}.json*
 
       - name: Run just_audio proxy lifecycle regressions
+        if: matrix.variant == 'default' && matrix['shard-index'] == 0
         working-directory: third_party/just_audio
         run: |
           flutter pub get
           flutter test test/just_audio_test.dart --reporter expanded --concurrency=1
 
       - name: Verify settings search index
-        if: ${{ hashFiles('scripts/tools/gen_settings_search_index.dart') != '' }}
+        if: matrix.variant == 'default' && matrix['shard-index'] == 0 && hashFiles('scripts/tools/gen_settings_search_index.dart') != ''
         run: |
           dart run scripts/tools/gen_settings_search_index.dart
           git diff --exit-code -- lib/modules/settings/settings_search_index.g.dart
-
   rust-core:
     name: Rust local server regressions
     runs-on: ubuntu-latest
@@ -254,16 +257,10 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Run Android JVM unit tests
+      - name: Run all Android Full JVM unit tests
         run: >-
-          bash ./android/gradlew -p android :app:testLiteDebugUnitTest
-          --tests 'com.md3music.md3music.ArtworkCacheKeyTest'
-          --tests 'com.md3music.md3music.ArtworkDiskCacheTest'
-          --tests 'com.md3music.md3music.BoundedArtworkExecutorTest'
-          --tests 'com.md3music.md3music.CancellableMainThreadTaskTest'
-          --tests 'com.md3music.md3music.CoverBitmapSizingTest'
-          --tests 'com.md3music.md3music.LatestMediaCommandQueueTest'
-          --no-daemon --quiet
+          bash ./android/gradlew -p android :app:testFullDebugUnitTest
+          :just_audio:testDebugUnitTest --no-daemon --quiet
 
       - name: Report Android JVM test failures
         if: failure()
@@ -274,8 +271,8 @@ jobs:
           import xml.etree.ElementTree as ET
 
           report_dirs = [
-              Path("build/app/test-results/testLiteDebugUnitTest"),
-              Path("android/app/build/test-results/testLiteDebugUnitTest"),
+              Path("build/app/test-results/testFullDebugUnitTest"),
+              Path("android/app/build/test-results/testFullDebugUnitTest"),
           ]
           paths = [
               path
@@ -299,9 +296,3 @@ jobs:
                       if failure.text:
                           print(failure.text)
           PY
-
-      - name: Run notification action JVM regression
-        run: >-
-          bash ./android/gradlew -p android :just_audio:testDebugUnitTest
-          --tests 'androidx.media3.session.DefaultActionFactoryTest'
-          --no-daemon --quiet
